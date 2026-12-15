@@ -86,11 +86,15 @@ jobs:
             cage-macos-arm64-test \
             cage-macos-amd64-test \
             cage-windows-amd64-test-windows-2025 \
+            cage-windows-amd64-test-windows-2022 \
             cage-linux-amd64-test; do
             gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "_output/fork-release/raw/$name" || echo "Skipping unavailable artifact: $name"
           done
           while IFS= read -r -d '' file; do
-            cp "$file" _output/fork-release/assets/
+            base=$(basename "$file")
+            if [[ ! -e "_output/fork-release/assets/$base" ]]; then
+              cp "$file" "_output/fork-release/assets/$base"
+            fi
           done < <(find _output/fork-release/raw -type f \( -name 'Cage-*.tar.gz' -o -name 'Cage-*.dmg' -o -name 'Cage-*.exe' -o -name 'Cage-*.deb' \) -print0)
           ls -lh _output/fork-release/assets
           test -n "$(ls -A _output/fork-release/assets)" || { echo 'No platform release files were collected.' >&2; exit 1; }
