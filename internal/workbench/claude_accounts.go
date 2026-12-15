@@ -368,6 +368,24 @@ func (a claudeAccount) isConsole() bool {
 	return normalizeClaudeAuthMethod(a.AuthMethod) == "console"
 }
 
+func diagAuthMode(method string) string {
+	if normalizeClaudeAuthMethod(method) == "console" {
+		return "console"
+	}
+	return "subscription"
+}
+
+func diagShortID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "none"
+	}
+	if id == "default" || len(id) <= 8 {
+		return id
+	}
+	return id[:8]
+}
+
 func (r claudeGuestSnapshot) subject() string {
 	if email := r.email(); email != "" {
 		return claudeAccountIdentityHash(email, r.Organization, r.AuthMethod)

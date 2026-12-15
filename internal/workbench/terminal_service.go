@@ -317,9 +317,11 @@ func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error)
 	}
 	loginMethod, err := normalizeLoginMethod(input.LoginMethod)
 	if err != nil {
+		diagnostics.Log("warn", "accounts", fmt.Sprintf("terminal create rejected invalid login_method kind=%s", input.Kind))
 		return nil, err
 	}
 	if loginMethod != "" && input.Kind != "claude-login" && !(input.Kind == "claude" && input.ClaudeAccountID == "login") {
+		diagnostics.Log("warn", "accounts", fmt.Sprintf("terminal create rejected login_method=%s for kind=%s", diagAuthMode(loginMethod), input.Kind))
 		return nil, errors.New("登录方式只能用于 Claude 登录")
 	}
 	input.LoginMethod = loginMethod
@@ -483,6 +485,8 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 				return nil, errors.New("Claude 账号状态已变化，请重试")
 			}
 			loginMethod := input.LoginMethod
+			inheritedMethod := false
+			browserProfile := false
 			if login && selection.ID != "" {
 				a, err := s.accountForRoute(selection.ID)
 				if err != nil {
@@ -490,7 +494,9 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 				}
 				if loginMethod == "" && a.isConsole() {
 					loginMethod = "console"
+					inheritedMethod = true
 				}
+				browserProfile = a.BrowserProfile
 				if a.BrowserProfile {
 					if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
 						return nil, err
@@ -498,6 +504,10 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 				}
 			}
 			if login {
+				diagnostics.Log("info", "accounts", fmt.Sprintf(
+					"login terminal start account8=%s guest8=%s login_mode=%s inherited=%t background=%t browser_profile=%t",
+					diagShortID(selection.ID), diagShortID(selection.GuestID), diagAuthMode(loginMethod), inheritedMethod, input.BackgroundLogin, browserProfile,
+				))
 				script = managedClaudeLoginScript(selection.GuestID, loginMethod)
 			} else {
 				script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, false, input.programStatusID)

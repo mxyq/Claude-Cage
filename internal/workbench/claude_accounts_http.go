@@ -607,6 +607,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 		err = errors.New("账号状态检查已取消")
 		return
 	}
+	var outcome string
 	list, err := s.loadClaudeAccounts()
 	if err == nil {
 		if id != "" && id == list.PendingLogin {
@@ -619,6 +620,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 						// sessions use this independently authenticated directory.
 						existing.Source, existing.ProfileID = "managed", id
 						err = list.observe(existing.ID, reading, time.Now())
+						outcome = "linked_existing"
 						notice = "已为已有账号绑定独立登录，保留原备注和参与设置"
 					} else {
 						// Rebinding ProfileID would strand conversations pinned to
@@ -635,8 +637,10 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 						if recoveryErr == nil && recovered.subject() == reading.subject() {
 							err = list.observe(existing.ID, recovered, time.Now())
 							recoveredOwner = existing.ID
+							outcome = "recovered_existing"
 							notice = "已恢复已有账号的登录，保留原目录、会话和参与设置"
 						} else {
+							outcome = "duplicate_not_recovered"
 							notice = "此身份已在账号列表中，本次登录未更新原账号。请先等待该账号的 CLI 任务结束，并关闭仍使用它的终端，再从原账号卡片重新登录。"
 						}
 					}
@@ -644,10 +648,12 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProxyNodeID: list.PendingProxyNode, AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
 					list.undismissDefault(reading.subject())
 					err = list.observe(id, reading, time.Now())
+					outcome = "created"
 					notice = "已保存 Claude 账号，可在创建实例时选择"
 				}
 				list.PendingLogin, list.PendingProxyNode = "", ""
 			case finished:
+				outcome = "unfinished_discarded"
 				notice = "本次登录未完成，没有添加账号"
 				// A new attempt may already be entering this guest profile.
 				// Keep its ID unless terminal admission is certainly idle.
@@ -658,9 +664,12 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 					}
 					s.op.Unlock()
 				}
+			default:
+				outcome = "pending_waiting"
 			}
 		} else if a := list.find(id); a != nil && a.BrowserProfile {
 			err = list.observe(id, reading, time.Now())
+			outcome = "browser_profile_" + a.Status
 			switch a.Status {
 			case "ready":
 				a.CodeUnlinked = false
@@ -673,6 +682,10 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			}
 		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && a.subject() != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)
+			diagnostics.Log("info", "accounts", fmt.Sprintf(
+				"refresh account archived id8=%s guest8=%s login_mode=%s subj8=%s err=%v",
+				diagShortID(id), diagShortID(guestID), diagAuthMode(reading.AuthMethod), diagShortID(reading.subject()), err,
+			))
 			if err == nil {
 				if m.loginAccount == "" || m.loginAccount == id {
 					m.loginNotice = "已按 Claude 确认的身份归档"
@@ -681,7 +694,18 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			return
 		} else {
 			err = list.observe(id, reading, time.Now())
+			if a := list.find(id); a != nil {
+				outcome = "observed_" + a.Status
+			} else {
+				outcome = "observed"
+			}
 		}
+	}
+	if finished || outcome == "created" || outcome == "linked_existing" || outcome == "recovered_existing" || outcome == "duplicate_not_recovered" || outcome == "observed_changed" || outcome == "observed_duplicate" || strings.HasPrefix(outcome, "browser_profile_") {
+		diagnostics.Log("info", "accounts", fmt.Sprintf(
+			"refresh account id8=%s guest8=%s finished=%t logged_in=%t login_mode=%s subj8=%s outcome=%s total_accounts=%d err=%v",
+			diagShortID(id), diagShortID(guestID), finished, reading.LoggedIn, diagAuthMode(reading.AuthMethod), diagShortID(reading.subject()), outcome, len(list.Accounts), err,
+		))
 	}
 	if err == nil {
 		if finished && notice == "" && reading.subject() == "" {

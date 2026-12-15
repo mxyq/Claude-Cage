@@ -51,6 +51,24 @@ export function formatCDPDiagnostic(error) {
   return message.replace(cdpMethodPattern, "$1/$2");
 }
 
+function classifyLoginHost(hostname) {
+  switch (hostname) {
+    case "claude.ai":
+    case "claude.com":
+      return "claudeai";
+    case "console.anthropic.com":
+    case "platform.claude.com":
+    case "platform.anthropic.com":
+      return "console";
+    case "api.workos.com":
+      return "workos";
+    case "accounts.google.com":
+      return "google";
+    default:
+      return "other";
+  }
+}
+
 // A login controls only its own targets. Even in a regular profile, redirects
 // and popup URLs must never expose codes or state to the controller.
 export class LoginBrowser {
@@ -142,6 +160,9 @@ export class LoginBrowser {
       stage = "activate-target";
       const sessionId = await activate({ targetId, ...context, type: "page", url: url.href });
       stage = "navigate";
+      console.info(
+        `[browser-login] event=open login8=${login.slice(0, 8)} site=${classifyLoginHost(url.hostname)} path=${url.pathname} private=${Boolean(privateLogin)} route=${Boolean(route)} external=${Boolean(external)} has_resume=${Boolean(entry.authorization)}`,
+      );
       await this.navigate(url.href, sessionId);
       return { id: targetId, incognito: privateLogin };
     } catch (error) {
@@ -194,6 +215,9 @@ export class LoginBrowser {
   async resumeAuthorization(id, session) {
     const request = this.targets.get(id)?.authorization;
     if (!request || request.targetId !== id) throw new Error("授权页面已关闭");
+    let site = "other";
+    try { site = classifyLoginHost(new URL(request.url).hostname); } catch {}
+    console.info(`[browser-login] event=resume_authorization site=${site}`);
     const result = await this.navigate(request.url, await session(id));
     if (result?.errorText) throw new Error("授权页面未能打开");
   }

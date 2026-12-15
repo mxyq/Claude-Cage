@@ -66,7 +66,8 @@ func (s *Server) diagnosticExport(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var err error
 		guest, err = s.guest(ctx, `sudo python3 - <<'CAGE_DIAGNOSTIC_JOURNAL'
-import subprocess, sys
+import glob, os, subprocess, sys
+from pathlib import Path
 # Services log to their own namespace; earlier versions used a former name
 # whose entries remain readable until they expire.
 data = b''
@@ -74,10 +75,31 @@ for namespace in ('cage', 'services'):
     result = subprocess.run(['journalctl','--namespace='+namespace,'--no-pager','-o','short-iso','-n','150','--since','14 days ago'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
     if result.returncode == 0:
         data += result.stdout
-if len(data) > 49152:
-    data = data[-49152:]
+extra = b''
+candidates = []
+for home_dir in ('/home/cage', os.path.expanduser('~')):
+    p = Path(home_dir) / '.local/share/workbench/claude-account.log'
+    if p.is_file() and not p.is_symlink() and p not in candidates:
+        candidates.append(p)
+for match in sorted(glob.glob('/run/desktop-*/identity.log'))[:12]:
+    p = Path(match)
+    if p.is_file() and not p.is_symlink():
+        candidates.append(p)
+for p in candidates:
+    try:
+        chunk = p.read_bytes()[-6144:]
+        if chunk:
+            label = p.parent.name + '/' + p.name
+            extra += f'\n--- {label} ---\n'.encode('utf-8') + chunk
+    except OSError:
+        pass
+if extra:
+    extra = extra[-12288:]
+max_journal = 49152 - len(extra)
+if len(data) > max_journal:
+    data = data[-max_journal:]
     data = data.partition(b'\n')[2]
-sys.stdout.buffer.write(data)
+sys.stdout.buffer.write(data + extra)
 CAGE_DIAGNOSTIC_JOURNAL`)
 		if err != nil {
 			guest = nil

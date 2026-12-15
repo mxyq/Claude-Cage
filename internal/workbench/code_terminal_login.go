@@ -3,7 +3,10 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 // A Code terminal can start with the official login flow. Each invocation
@@ -39,6 +42,10 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 			existingProfile = true
 		}
 	}
+	diagnostics.Log("info", "accounts", fmt.Sprintf(
+		"code login start expected8=%s draft8=%s login_mode=%s existing_profile=%t",
+		diagShortID(expectedID), diagShortID(draft.GuestID), diagAuthMode(loginMethod), existingProfile,
+	))
 	login, err := s.createTerminalLocked(terminalRequest{Kind: "claude-login", Workspace: input.Workspace, LoginMethod: loginMethod, loginDraft: &draft, requestContext: input.requestContext})
 	if err != nil {
 		done()
@@ -77,6 +84,17 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 		}
 		if err == nil && expectedID != "" && selected.ID != expectedID {
 			err = errors.New("登录身份与所选账号不同，请重新选择启动账号")
+		}
+		if err != nil {
+			diagnostics.Log("warn", "accounts", fmt.Sprintf(
+				"code login failed draft8=%s expected8=%s login_mode=%s selected8=%s err=%v",
+				diagShortID(draft.GuestID), diagShortID(expectedID), diagAuthMode(loginMethod), diagShortID(selected.ID), err,
+			))
+		} else {
+			diagnostics.Log("info", "accounts", fmt.Sprintf(
+				"code login verified draft8=%s selected8=%s guest8=%s login_mode=%s subj8=%s",
+				diagShortID(draft.GuestID), diagShortID(selected.ID), diagShortID(selected.GuestID), diagAuthMode(loginMethod), diagShortID(selected.Subject),
+			))
 		}
 		if err == nil {
 			// Admission within the same operation and unlock epoch as an

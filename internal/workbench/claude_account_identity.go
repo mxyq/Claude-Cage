@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 // Read identity from the official CLI in the directory that actually logged in.
@@ -152,6 +155,10 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 	if err := s.saveClaudeAccounts(*list); err != nil {
 		return empty, err
 	}
+	diagnostics.Log("info", "accounts", fmt.Sprintf(
+		"archive code identity guest8=%s dest8=%s dest_num=%d login_mode=%s status=%s subj8=%s total_accounts=%d",
+		diagShortID(guest), diagShortID(dest.ID), dest.Number, diagAuthMode(dest.AuthMethod), dest.Status, diagShortID(subject), len(list.Accounts),
+	))
 	return claudeSelection{ID: dest.ID, GuestID: dest.guestID(), Subject: subject}, nil
 }
 

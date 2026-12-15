@@ -3,7 +3,10 @@ package workbench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 const (
@@ -45,8 +48,13 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList) {
 		return
 	}
 	var targets []claudeUsageTarget
+	skippedConsole := 0
 	for _, a := range list.Accounts {
-		if a.CodeUnlinked || a.Status != "ready" || a.Email == "" || a.isConsole() || !claudeUsageDue(a.UsageCheckedAt) {
+		if a.CodeUnlinked || a.Status != "ready" || a.Email == "" || !claudeUsageDue(a.UsageCheckedAt) {
+			continue
+		}
+		if a.isConsole() {
+			skippedConsole++
 			continue
 		}
 		subject := a.subject()
@@ -54,6 +62,9 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList) {
 			continue
 		}
 		targets = append(targets, claudeUsageTarget{a.ID, a.guestID(), subject})
+	}
+	if skippedConsole > 0 {
+		diagnostics.Log("info", "accounts", fmt.Sprintf("usage panel skipped console_accounts=%d queued=%d", skippedConsole, len(targets)))
 	}
 	if len(targets) == 0 {
 		m.mu.Unlock()
@@ -273,6 +284,10 @@ func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarg
 		}
 	}
 	owner.UsageStatus, owner.UsageCheckedAt = status, now.Unix()
+	diagnostics.Log("info", "accounts", fmt.Sprintf(
+		"usage check account_num=%d id8=%s login_mode=%s status=%s automatic=%t subj8=%s",
+		owner.Number, diagShortID(owner.ID), diagAuthMode(owner.AuthMethod), status, automatic, diagShortID(target.subject),
+	))
 	if target.id != "" || list.bySubject(target.subject) == owner {
 		err = s.saveClaudeAccounts(list)
 	}

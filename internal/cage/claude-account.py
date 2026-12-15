@@ -46,6 +46,57 @@ def shared_root():
     return Path(_controller_context["CAGE_CLI_SHARED_ROOT"]) if os.name == "nt" else Path.home() / ".local/share/workbench/claude-shared"
 
 
+DIAG_LOG_MAX_BYTES = 256 << 10
+
+
+def _diag_token(value):
+    text = str(value or "").strip()
+    if not text:
+        return "none"
+    # Replace dots so Cage's bare-host redactor preserves diagnostic tokens.
+    return re.sub(r"[^A-Za-z0-9_/:+-]+", "_", text.replace(".", "_")).strip("_")[:64] or "none"
+
+
+def _diag_short(value):
+    text = str(value or "").strip()
+    if not text:
+        return "none"
+    return text if text == DEFAULT else text[:8]
+
+
+def _diag_log_path():
+    if os.name == "nt":
+        root = _controller_context.get("CAGE_CLI_ACCOUNT_ROOT")
+        return (Path(root) / "claude-account.log") if root else None
+    return Path.home() / ".local/share/workbench/claude-account.log"
+
+
+def _diag(event, **fields):
+    """Write a bounded, redaction-safe diagnostic line without secrets or PII."""
+    try:
+        path = _diag_log_path()
+        if path is None or path.is_symlink():
+            return
+        path.parent.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        parts = [f"{k}={_diag_token(v)}" for k, v in fields.items() if v is not None]
+        line = f"{stamp} [claude-account] event={_diag_token(event)}" + (" " + " ".join(parts) if parts else "") + "\n"
+        try:
+            if path.stat().st_size > DIAG_LOG_MAX_BYTES:
+                tail = path.read_bytes()[-(DIAG_LOG_MAX_BYTES // 2):]
+                _, _, tail = tail.partition(b"\n")
+                path.write_bytes(tail)
+        except FileNotFoundError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 class SharedResourceConflict(ValueError):
     def __init__(self, message, local=None, shared=None):
         super().__init__(message)
@@ -172,16 +223,49 @@ def identity(binary, env, cwd, settings=(), timeout=10, pass_fds=()):
         raise SubscriptionStatusError("Unexpected subscription status")
     auth_method = _normalize_auth_method(data, env) if (result.returncode == 0 and data.get("loggedIn") is True and data.get("apiProvider") == "firstParty") else ""
     if not auth_method:
+        _diag(
+            "identity",
+            rc=result.returncode,
+            logged_in=bool(data.get("loggedIn") is True),
+            raw_method=data.get("authMethod") or "none",
+            provider=data.get("apiProvider") or "none",
+            key_source=data.get("apiKeySource") or "none",
+            billing=data.get("billingType") or "none",
+            plan=data.get("subscriptionType") or "none",
+            env_api_key=bool(env.get("ANTHROPIC_API_KEY")),
+            env_oauth=bool(env.get("CLAUDE_CODE_OAUTH_TOKEN")),
+            resolved_mode="logged_out",
+        )
         return {"logged_in": False}
     email = data.get("email")
     organization = data.get("orgId") or data.get("orgName")
+    meta_fallback = False
     if auth_method == "console" and (not email or not organization):
         account = _profile_oauth_account(expected_dir)
-        email = email or account.get("emailAddress")
-        organization = organization or account.get("organizationUuid") or account.get("organizationName")
+        if not email and account.get("emailAddress"):
+            email = account.get("emailAddress")
+            meta_fallback = True
+        if not organization and (account.get("organizationUuid") or account.get("organizationName")):
+            organization = account.get("organizationUuid") or account.get("organizationName")
+            meta_fallback = True
     summary = {"logged_in": True, "email": email, "organization": organization, "plan": data.get("subscriptionType")}
     if auth_method == "console":
         summary["auth_method"] = "console"
+    subj = subject(summary)
+    _diag(
+        "identity",
+        rc=result.returncode,
+        raw_method=data.get("authMethod") or "none",
+        provider=data.get("apiProvider") or "none",
+        key_source=data.get("apiKeySource") or "none",
+        billing=data.get("billingType") or "none",
+        plan=data.get("subscriptionType") or "none",
+        resolved_mode="console" if auth_method == "console" else "subscription",
+        meta_fallback=meta_fallback,
+        has_email=bool(email),
+        has_org=bool(organization),
+        subj8=(subj[:8] if subj else "none"),
+    )
     return summary
 
 
@@ -255,7 +339,17 @@ def recover_login(binary, target, source_id, expected, *, archive=False):
         with credential.open("rb") as stream, destination.open("xb") as output:
             shutil.copyfileobj(stream, output)
         recovered = identity(binary, env, Path.home())
-        return recovered if subject(recovered) == expected else {"logged_in": False}
+        matched = subject(recovered) == expected
+        _diag(
+            "archive_login",
+            target8=_diag_short(target.name),
+            source8=_diag_short(source.name),
+            has_oauth_meta=bool(isinstance(account, dict)),
+            has_primary_key=bool(seeded.get("primaryApiKey")),
+            resolved_mode="console" if canonical_auth_method(recovered.get("auth_method")) == "console" else "subscription",
+            matched=matched,
+        )
+        return recovered if matched else {"logged_in": False}
     # Publish opaque bytes only inside the guest. The hard link is atomic and
     # refuses to overwrite a credential created by a concurrent original login.
     with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
@@ -546,8 +640,10 @@ def query_usage(binary, env, base, expected):
         try:
             summary = identity(binary, env, cwd, options, timeout=4)
             if subject(summary) != expected:
+                _diag("usage", profile8=_diag_short(base.name), status="identity_changed", expected8=expected[:8], actual8=(subject(summary) or "none")[:8])
                 return changed_identity()
             if canonical_auth_method(summary.get("auth_method")) == "console":
+                _diag("usage", profile8=_diag_short(base.name), login_mode="console", status="not_applicable", skipped_probe=True, subj8=expected[:8])
                 summary.update(usage_status="not_applicable", usage_checked_at=int(time.time()))
                 return summary
             # Reserve time to recheck the actual identity after the command.
@@ -2870,7 +2966,10 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         try:
             (base / "quota.json").unlink(missing_ok=True)
             login_flags = ["--console"] if login_method == "console" else ([] if os.name == "nt" else ["--claudeai"])
-            return subprocess.call([_runtime["path"](binary), "auth", "login", *login_flags], cwd=Path.home(), env=env)
+            _diag("login_start", profile8=_diag_short(account_id), login_mode=login_method, flags=",".join(login_flags) or "default", scoped_browser=bool(scoped))
+            rc = subprocess.call([_runtime["path"](binary), "auth", "login", *login_flags], cwd=Path.home(), env=env)
+            _diag("login_exit", profile8=_diag_short(account_id), login_mode=login_method, rc=rc)
+            return rc
         finally:
             if opener_dir:
                 shutil.rmtree(opener_dir, ignore_errors=True)
@@ -2901,6 +3000,14 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         auth_action = mode == "native" and rest[:1] == ["auth"]
         reading = identity(binary, env, Path.cwd(), options, pass_fds=pass_fds) if expected and not auth_action else None
         if not auth_action and (not expected or subject(reading) != expected):
+            _diag(
+                "launch_identity_mismatch",
+                mode=mode,
+                profile8=_diag_short(account_id),
+                expected8=(expected[:8] if expected else "none"),
+                actual8=(subject(reading)[:8] if reading and subject(reading) else "none"),
+                actual_mode=("console" if reading and canonical_auth_method(reading.get("auth_method")) == "console" else "subscription"),
+            )
             print("此项目未使用所选 Claude 订阅。请检查项目配置和账号登录状态。", file=sys.stderr)
             return 1
         if mobile_settings_fd is not None:

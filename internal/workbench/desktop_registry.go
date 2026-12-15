@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 //go:embed desktop-inspection.py
@@ -583,7 +585,17 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		if a := list.desktopOwner(dest); a != nil {
 			target = *a
 		}
+		totalAccounts := len(list.Accounts)
 		m.mu.Unlock()
+		level := "info"
+		if target.DesktopStatus == "identity_conflict" {
+			level = "warn"
+		}
+		diagnostics.Log(level, "claude-desktop", fmt.Sprintf(
+			"desktop bind instance=%s logged_in=%t observed_mode=%s subj8=%s dest=%s owner_num=%d owner8=%s owner_mode=%s desktop_status=%s restart=%t total_accounts=%d err=%v",
+			diagShortID(id), v.Identity.LoggedIn, diagAuthMode(v.Identity.AuthMethod), diagShortID(v.Identity.subject()), diagShortID(dest),
+			target.Number, diagShortID(target.ID), diagAuthMode(target.AuthMethod), target.DesktopStatus, restart, totalAccounts, err,
+		))
 		if err != nil {
 			return err
 		}
@@ -713,5 +725,9 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 		return "", errors.New("此账号的专属网络尚未就绪")
 	}
 	subject := account.subject()
+	diagnostics.Log("info", "claude-desktop", fmt.Sprintf(
+		"default desktop scope account_num=%d id8=%s mode=%s login_mode=%s subj8=%s",
+		account.Number, diagShortID(account.ID), mode, diagAuthMode(account.AuthMethod), diagShortID(subject),
+	))
 	return "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
 }

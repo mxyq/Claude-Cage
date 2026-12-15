@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func TestClaudeConsoleAndSubscriptionCoexistAsSeparateAccounts(t *testing.T) {
@@ -261,6 +263,21 @@ func TestHostCLILoginConsoleOpensPlatformAndShowsDualAccountsInList(t *testing.T
 	for _, want := range []string{"TYPE", "claude.ai", "console", "alice", "alice-console"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in accounts table:\n%s", want, got)
+		}
+	}
+}
+
+func TestConsoleDiagnosticMessagesSurviveRedaction(t *testing.T) {
+	messages := []string{
+		"login terminal start account8=11111111 guest8=22222222 login_mode=console inherited=false background=true browser_profile=false",
+		"desktop bind instance=default logged_in=true observed_mode=console subj8=abcdef12 dest=aaaaaaaa owner_num=2 owner8=22222222 owner_mode=console desktop_status=ready restart=false total_accounts=2 err=<nil>",
+		"refresh account id8=22222222 guest8=22222222 finished=true logged_in=true login_mode=console subj8=abcdef12 outcome=created total_accounts=2 err=<nil>",
+		"host cli login reused account8=22222222 login_mode=console target_site=console subj8=abcdef12",
+	}
+	for _, msg := range messages {
+		redacted := diagnostics.Redact(msg)
+		if redacted != msg {
+			t.Fatalf("diagnostic message was unexpectedly altered by Redact:\n  in:  %s\n  out: %s", msg, redacted)
 		}
 	}
 }

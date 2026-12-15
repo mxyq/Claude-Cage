@@ -95,6 +95,50 @@ class DesktopIdentityTests(unittest.TestCase):
         sub_console = hashlib.sha256(f"{EMAIL}\n{ORG}\nconsole".encode()).hexdigest()
         self.assertNotEqual(sub_claude, sub_console)
 
+    def test_identity_log_records_diagnostic_fields_without_leaking_pii(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            account_json = Path(tmp) / "account.json"
+            proc = subprocess.run(
+                [sys.executable, "-I", str(SOURCE), str(account_json)],
+                input=(
+                    '[MAIN_LOG] 2026-01-01 00:00:00 [debug] [DATAPROVIDER] Setting "current-account" to: {\n'
+                    f"  isLoggedOut: false,\n  accountUuid: '{ACCOUNT}',\n"
+                    f"  organizationUuid: '{ORG}',\n  emailAddress: '{EMAIL}',\n"
+                    "  authMethod: 'console',\n  customDesktopField: 'opaque',\n}\n"
+                ),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            # Without CAGE_DESKTOP_IDENTITY_LOG=1 stderr stays quiet for legacy callers.
+            self.assertEqual(proc.stderr, "")
+            log_text = (Path(tmp) / "identity.log").read_text(encoding="utf-8")
+            self.assertIn("login_mode=console", log_text)
+            self.assertIn("raw_authMethod=console", log_text)
+            self.assertIn("extra_keys=customDesktopField", log_text)
+            self.assertNotIn(EMAIL, log_text)
+            self.assertNotIn(ACCOUNT, log_text)
+            self.assertNotIn(ORG, log_text)
+
+            # With CAGE_DESKTOP_IDENTITY_LOG=1 diagnostics also go to stderr for systemd journal.
+            proc_stderr = subprocess.run(
+                [sys.executable, "-I", str(SOURCE), str(account_json)],
+                env={**os.environ, "CAGE_DESKTOP_IDENTITY_LOG": "1"},
+                input=(
+                    '[MAIN_LOG] 2026-01-01 00:00:00 [debug] [DATAPROVIDER] Setting "current-account" to: {\n'
+                    f"  isLoggedOut: false,\n  accountUuid: '{ACCOUNT}',\n"
+                    f"  organizationUuid: '{ORG}',\n  emailAddress: '{EMAIL}',\n"
+                    "  billingType: 'api',\n}\n"
+                ),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            self.assertIn("[desktop-identity]", proc_stderr.stderr)
+            self.assertIn("login_mode=console", proc_stderr.stderr)
+            self.assertIn("raw_billingType=api", proc_stderr.stderr)
+            self.assertNotIn(EMAIL, proc_stderr.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 type hostCLIFocus struct {
@@ -24,8 +27,10 @@ func (s *Server) requestCLIBrowser(focus hostCLIFocus) {
 func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn, rawLoginMethod string) error {
 	loginMethod, err := normalizeLoginMethod(rawLoginMethod)
 	if err != nil {
+		diagnostics.Log("warn", "host-cli", "host cli login rejected invalid login_method")
 		return err
 	}
+	diagnostics.Log("info", "host-cli", fmt.Sprintf("host cli login requested login_mode=%s", diagAuthMode(loginMethod)))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _, _ = c.ReadMessage(); cancel() }()
@@ -138,9 +143,15 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn, rawLoginMetho
 			token := s.credentials.Token
 			s.mu.Unlock()
 			page := "https://claude.ai"
+			targetSite := "claudeai"
 			if normalizeClaudeAuthMethod(reading.AuthMethod) == "console" {
 				page = "https://platform.claude.com"
+				targetSite = "console"
 			}
+			diagnostics.Log("info", "host-cli", fmt.Sprintf(
+				"host cli login reused account8=%s login_mode=%s target_site=%s subj8=%s",
+				diagShortID(selection.ID), diagAuthMode(reading.AuthMethod), targetSite, diagShortID(reading.subject()),
+			))
 			data := map[string]string{"url": page}
 			if !s.op.TryLock() {
 				return errTerminalBusy
@@ -179,6 +190,10 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn, rawLoginMetho
 			return c.event(hostCLIEvent{Type: "exit", Message: "Claude 账号已登录，可使用 Claude Code。"})
 		}
 	}
+	diagnostics.Log("info", "host-cli", fmt.Sprintf(
+		"host cli login spawning terminal account8=%s login_mode=%s",
+		diagShortID(loginID), diagAuthMode(loginMethod),
+	))
 	t, err := s.createTerminal(terminalRequest{Kind: "claude-login", ClaudeAccountID: loginID, LoginMethod: loginMethod, BackgroundLogin: true, requestContext: ctx})
 	if err != nil {
 		return err
@@ -221,5 +236,9 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn, rawLoginMetho
 	if err = s.bindCLILogin(ctx, reading.subject()); err != nil {
 		return err
 	}
+	diagnostics.Log("info", "host-cli", fmt.Sprintf(
+		"host cli login completed account8=%s login_mode=%s subj8=%s",
+		diagShortID(account), diagAuthMode(reading.AuthMethod), diagShortID(reading.subject()),
+	))
 	return c.event(hostCLIEvent{Type: "exit", Message: "Claude 账号已登录，可使用 Claude Code。"})
 }
