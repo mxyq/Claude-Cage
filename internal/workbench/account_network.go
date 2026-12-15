@@ -227,7 +227,7 @@ func (s *Server) boundGuestAccount(id, subject string) (*claudeAccount, error) {
 	}
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
-		if a.guestID() == id && a.ProxyNodeID != "" && (id != "default" || subject == "" || claudeIdentityHash(a.Email, a.Organization) == subject) {
+		if a.guestID() == id && a.ProxyNodeID != "" && (id != "default" || subject == "" || a.subject() == subject) {
 			if !s.accountDesktopsSupported() {
 				return nil, errUnsupportedAccountNetwork
 			}

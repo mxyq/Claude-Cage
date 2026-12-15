@@ -582,11 +582,15 @@ func HostCLIWithOptions(ctx context.Context, config, action string, args []strin
 		cols, rows, _ := term.GetSize(int(out.Fd()))
 		request.Cols, request.Rows = uint16(cols), uint16(rows)
 	}
+	loginMethod := ""
+	if action == "login" && slices.Contains(args, "--console") {
+		loginMethod = "console"
+	}
 	login := func() (int, error) {
 		if err := showHostCLIDesktop(ctx, config, c); err != nil {
 			return 1, err
 		}
-		return cliExchange(ctx, c, hostCLIRequest{Action: "login"}, in, out, errOut, nil)
+		return cliExchange(ctx, c, hostCLIRequest{Action: "login", LoginMethod: loginMethod}, in, out, errOut, nil)
 	}
 	if action == "login" {
 		return login()

@@ -113,7 +113,7 @@ func (list *claudeAccountList) desktopEntry(id string) desktopEntry {
 	var entry desktopEntry
 	if a := list.desktopOwner(id); a != nil {
 		entry = desktopEntry{ID: id, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "",
-			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID}
+			BrowserProfile: a.BrowserProfile, AccountBound: a.Email != "", ProxyNodeID: a.ProxyNodeID, AuthMethod: a.AuthMethod}
 	} else {
 		label := "待登录 Desktop"
 		if id == "default" {
@@ -449,7 +449,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		list.RestoredDefault.AccountID = target.ID
 		return true, id, true
 	}
-	if owner != nil && claudeIdentityHash(owner.Email, owner.Organization) == subject {
+	if owner != nil && owner.subject() == subject {
 		if owner.DesktopStatus != "ready" {
 			owner.DesktopStatus = "ready"
 			return true, id, false
@@ -459,6 +459,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if owner != nil && owner.BrowserProfile {
 		if owner.Email == "" && list.bySubject(subject) == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
+			owner.AuthMethod = normalizeClaudeAuthMethod(observation.AuthMethod)
 			owner.DesktopStatus, owner.CodeUnlinked = "ready", true
 			list.undismissDefault(subject)
 			return true, id, false
@@ -507,7 +508,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 
 func (list *claudeAccountList) accountForDesktopLogin(target *claudeAccount, observation claudeGuestSnapshot) *claudeAccount {
 	if target == nil {
-		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: observation.email(), Email: observation.email(), Organization: observation.Organization})
+		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: observation.email(), Email: observation.email(), Organization: observation.Organization, AuthMethod: normalizeClaudeAuthMethod(observation.AuthMethod)})
 		target = &list.Accounts[len(list.Accounts)-1]
 	}
 	list.undismissDefault(observation.subject())
@@ -657,7 +658,7 @@ func (s *Server) desktopCatalog(w http.ResponseWriter, r *http.Request) {
 		add("default")
 	}
 	for _, a := range list.Accounts {
-		e := desktopEntry{ID: a.ID, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "", Running: observed[a.DesktopInstanceID].Running}
+		e := desktopEntry{ID: a.ID, AccountID: a.ID, Number: a.Number, Label: a.Label, Dedicated: a.DesktopDedicatedNetwork || a.ProxyNodeID != "", Running: observed[a.DesktopInstanceID].Running, AuthMethod: a.AuthMethod}
 		accounts = append(accounts, e)
 		if a.DesktopInstanceID != "" && a.DesktopInstanceID != "default" {
 			add(a.DesktopInstanceID)
@@ -711,6 +712,6 @@ func (s *Server) defaultDesktopScope(ctx context.Context) (string, error) {
 	} else if account.DesktopDedicatedNetwork && list.RestoredDefault != nil {
 		return "", errors.New("此账号的专属网络尚未就绪")
 	}
-	subject := claudeIdentityHash(account.Email, account.Organization)
+	subject := account.subject()
 	return "sudo install -d -m 0755 " + directory + "\nprintf '%s\\n' " + shellescape.Quote(account.ID+" "+mode+" "+account.guestID()+" "+subject) + " | sudo tee " + marker + " >/dev/null\nprintf %s " + shellescape.Quote(config) + " | sudo tee " + override + " >/dev/null\n", nil
 }

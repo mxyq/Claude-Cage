@@ -112,6 +112,44 @@ def cli_environment(base):
     return _runtime["environment"](env)
 
 
+def canonical_auth_method(method):
+    return "console" if (method or "").strip().lower() == "console" else "claude.ai"
+
+
+def _normalize_auth_method(data, env):
+    method = (data.get("authMethod") or "").strip().lower()
+    billing = (data.get("billingType") or "").strip().lower()
+    subscription = (data.get("subscriptionType") or "").strip().lower()
+    if method == "console":
+        return "console"
+    if method == "claude.ai":
+        if billing in ("api", "console") or subscription == "console":
+            return "console"
+        return "claude.ai"
+    if method == "oauth_token":
+        if env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            return ""
+        return "console"
+    if method == "api_key":
+        # Only /login --console managed keys count as a Console login;
+        # raw ANTHROPIC_API_KEY / settings / apiKeyHelper overrides do not.
+        source = (data.get("apiKeySource") or "").strip().lower()
+        if source in ("/login managed key", "login", "console", "oauth") and not env.get("ANTHROPIC_API_KEY"):
+            return "console"
+    return ""
+
+
+def _profile_oauth_account(config_dir):
+    meta = Path.home() / ".claude.json" if config_dir.resolve() == (Path.home() / ".claude").resolve() else config_dir / ".claude.json"
+    if meta.is_symlink():
+        return {}
+    try:
+        account = json_file(meta).get("oauthAccount")
+        return account if isinstance(account, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
 def identity(binary, env, cwd, settings=(), timeout=10, pass_fds=()):
     sink = subprocess.PIPE if _controller_context.get("CAGE_REMOTE_APP_CONTAINER") == "1" else subprocess.DEVNULL
     try:
@@ -128,15 +166,23 @@ def identity(binary, env, cwd, settings=(), timeout=10, pass_fds=()):
     if not isinstance(data, dict):
         raise SubscriptionStatusError("Invalid subscription status")
     reported_dir = data.get("configDirectory")
-    correct_dir = isinstance(reported_dir, str) and Path(reported_dir).resolve() == Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
+    expected_dir = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").resolve()
+    correct_dir = isinstance(reported_dir, str) and Path(reported_dir).resolve() == expected_dir
     if result.returncode not in (0, 1) or not correct_dir:
         raise SubscriptionStatusError("Unexpected subscription status")
-    ok = (result.returncode == 0 and data.get("loggedIn") is True and data.get("authMethod") == "claude.ai"
-          and data.get("apiProvider") == "firstParty")
-    if not ok:
+    auth_method = _normalize_auth_method(data, env) if (result.returncode == 0 and data.get("loggedIn") is True and data.get("apiProvider") == "firstParty") else ""
+    if not auth_method:
         return {"logged_in": False}
-    return {"logged_in": True, "email": data.get("email"), "organization": data.get("orgId") or data.get("orgName"),
-            "plan": data.get("subscriptionType")}
+    email = data.get("email")
+    organization = data.get("orgId") or data.get("orgName")
+    if auth_method == "console" and (not email or not organization):
+        account = _profile_oauth_account(expected_dir)
+        email = email or account.get("emailAddress")
+        organization = organization or account.get("organizationUuid") or account.get("organizationName")
+    summary = {"logged_in": True, "email": email, "organization": organization, "plan": data.get("subscriptionType")}
+    if auth_method == "console":
+        summary["auth_method"] = "console"
+    return summary
 
 
 def subject(summary):
@@ -144,7 +190,8 @@ def subject(summary):
         return None
     email = summary["email"].strip().lower()
     organization = (summary.get("organization") or "").strip()
-    return hashlib.sha256(f"{email}\n{organization}".encode()).hexdigest()
+    raw = f"{email}\n{organization}\nconsole" if canonical_auth_method(summary.get("auth_method")) == "console" else f"{email}\n{organization}"
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def recover_login(binary, target, source_id, expected, *, archive=False):
@@ -195,10 +242,16 @@ def recover_login(binary, target, source_id, expected, *, archive=False):
         metadata = (Path.home() if source.name == DEFAULT else config_directory(source)) / ".claude.json"
         if metadata.is_symlink():
             raise ValueError("unexpected login metadata")
-        account = json_file(metadata).get("oauthAccount")
+        meta = json_file(metadata)
+        account = meta.get("oauthAccount")
+        seeded = {}
         if isinstance(account, dict):
+            seeded["oauthAccount"] = account
+        if isinstance(meta.get("primaryApiKey"), str) and meta["primaryApiKey"]:
+            seeded["primaryApiKey"] = meta["primaryApiKey"]
+        if seeded:
             with (config_directory(target) / ".claude.json").open("x", encoding="utf-8") as output:
-                json.dump({"oauthAccount": account}, output)
+                json.dump(seeded, output)
         with credential.open("rb") as stream, destination.open("xb") as output:
             shutil.copyfileobj(stream, output)
         recovered = identity(binary, env, Path.home())
@@ -286,7 +339,7 @@ def unused_login_profile(base):
         for record in records:
             with open(record, "rb") as stream:
                 data = stream.read(UNUSED_LOGIN_RECORD_LIMIT + 1)
-            if len(data) > UNUSED_LOGIN_RECORD_LIMIT or b'"oauthAccount"' in data:
+            if len(data) > UNUSED_LOGIN_RECORD_LIMIT or b'"oauthAccount"' in data or b'"primaryApiKey"' in data:
                 return False
     except OSError:
         return False
@@ -494,6 +547,9 @@ def query_usage(binary, env, base, expected):
             summary = identity(binary, env, cwd, options, timeout=4)
             if subject(summary) != expected:
                 return changed_identity()
+            if canonical_auth_method(summary.get("auth_method")) == "console":
+                summary.update(usage_status="not_applicable", usage_checked_at=int(time.time()))
+                return summary
             # Reserve time to recheck the actual identity after the command.
             timeout = min(8, deadline - time.monotonic() - 2)
             try:
@@ -2784,6 +2840,14 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
     owner_args = ["--account-id", owner] if re.fullmatch("[0-9a-f]{24}", owner) else []
     scoped = _controller_context.get("ACCOUNT_BROWSER")
     if mode == "login":
+        login_method = "claudeai"
+        if rest:
+            if rest == ["--console"]:
+                login_method = "console"
+            elif rest == ["--claudeai"]:
+                login_method = "claudeai"
+            else:
+                raise ValueError("unexpected login arguments")
         opener_dir = None
         if os.name != "nt":
             launcher_path = _runtime["launcher"](scoped or OPEN, executable=True, arguments=[*owner_args, "--login-id", account_id])
@@ -2805,7 +2869,8 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         signal.signal(signal.SIGTERM, interrupted)
         try:
             (base / "quota.json").unlink(missing_ok=True)
-            return subprocess.call([_runtime["path"](binary), "auth", "login", *([] if os.name == "nt" else ["--claudeai"])], cwd=Path.home(), env=env)
+            login_flags = ["--console"] if login_method == "console" else ([] if os.name == "nt" else ["--claudeai"])
+            return subprocess.call([_runtime["path"](binary), "auth", "login", *login_flags], cwd=Path.home(), env=env)
         finally:
             if opener_dir:
                 shutil.rmtree(opener_dir, ignore_errors=True)

@@ -28,13 +28,14 @@ func hostCLIProof(token string) string {
 }
 
 type hostCLIRequest struct {
-	Account    string
-	Name       string
-	Action     string
-	Args       []string
-	Directory  string
-	TTY        bool
-	Cols, Rows uint16
+	Account     string
+	Name        string
+	Action      string
+	LoginMethod string `json:",omitempty"`
+	Args        []string
+	Directory   string
+	TTY         bool
+	Cols, Rows  uint16
 	// CloseOnDisconnect ends this request's own interactive PTY when its host
 	// client goes away. Without it the session stays reconnectable from the
 	// workbench. Omitted when false so default requests are unchanged.
@@ -153,7 +154,7 @@ func (s *Server) hostCLI(w http.ResponseWriter, r *http.Request) {
 	case "run", "run-by-name":
 		err = s.hostCLIRun(r.Context(), c, input)
 	case "login":
-		err = s.hostCLILogin(r.Context(), c)
+		err = s.hostCLILogin(r.Context(), c, input.LoginMethod)
 	case "accounts", "account-status", "use-account", "rename-account", "resolve-name":
 		err = s.cliAccountCommand(r.Context(), c, input)
 	default:

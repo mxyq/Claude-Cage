@@ -29,6 +29,7 @@ type desktopEntry struct {
 	BrowserProfile bool   `json:"browser_profile,omitempty"`
 	AccountBound   bool   `json:"account_bound,omitempty"`
 	ProxyNodeID    string `json:"proxy_node_id,omitempty"`
+	AuthMethod     string `json:"auth_method,omitempty"`
 	BrowserOnly    bool   `json:"browser_only,omitempty"`
 }
 
@@ -38,7 +39,7 @@ func (s *Server) accountDesktopsSupported() bool {
 
 func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
-	browser := action == "browser" || action == "browser-ip" || action == "browser-claude"
+	browser := action == "browser" || action == "browser-ip" || action == "browser-claude" || action == "browser-console"
 	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize" || browser)) {
 		http.NotFound(w, r)
 		return
@@ -150,6 +151,8 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 				page = accountBrowserIPPage
 			} else if action == "browser-claude" {
 				page = accountBrowserClaudePage
+			} else if action == "browser-console" {
+				page = accountBrowserConsolePage
 			}
 			return s.openAccountBrowserPage(ctx, owner, page)
 		}

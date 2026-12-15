@@ -141,7 +141,7 @@ function useUsageCheck(profile, environment, perform, change) {
       throw e;
     }
   });
-  let state = profile.usage_status || (profile.quota ? "local" : "unknown");
+  let state = profile.usage_status || (profile.auth_method === "console" ? "not_applicable" : profile.quota ? "local" : "unknown");
   if (profile.status === "changed" || profile.status === "duplicate") state = "identity_changed";
   if (profile.status === "signed_out" || profile.status === "pending") state = "signed_out";
   if (manual?.state === "error" && manual.previousCheck === profile.usage_checked_at && manual.previousStatus === profile.usage_status) state = "error";
@@ -234,6 +234,7 @@ function DetectedProfile({ profile, usageEnvironment, busy, join, perform, chang
       <div className="claude-profile-identity">
         <div className="claude-profile-name">
           <h4 title={profile.email}>{profile.email}</h4>
+          {profile.auth_method === "console" && <span className="claude-profile-console">Console</span>}
           {profile.plan && <span className="claude-profile-plan">{profile.plan}</span>}
         </div>
         <div className="claude-profile-meta">
@@ -242,7 +243,9 @@ function DetectedProfile({ profile, usageEnvironment, busy, join, perform, chang
         </div>
       </div>
     </div>
-    <ProfileUsage quota={profile.quota} state={usage.state} />
+    {profile.auth_method === "console"
+      ? <div className="claude-console-billing">{tr("Console 按量计费（无订阅额度窗口）")}</div>
+      : <ProfileUsage quota={profile.quota} state={usage.state} />}
     <div className="claude-profile-actions">
       <button className="quiet-button" disabled={busy} onClick={join}><Plus size={14} />{tr("加入调度")}</button>
       <UsageRefreshControl profile={profile} usage={usage} disabled={busy || !!usageEnvironment} />
@@ -383,6 +386,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
           <button type="button" disabled={busy} onClick={() => setRenaming(false)}>{tr("取消")}</button>
         </form> : <div className="claude-profile-name">
           <h4 title={accountCaption(profile)}>{accountCaption(profile)}</h4>
+          {profile.auth_method === "console" && <span className="claude-profile-console">Console</span>}
           {profile.plan && <span className="claude-profile-plan">{profile.plan}</span>}
           {active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
           <button type="button" className="icon-button claude-profile-edit" disabled={busy} aria-label={tr("修改 {0} 的备注", (displayName))}
@@ -407,7 +411,9 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
       <span>{tr(profile.name ? "终端" : "账号命令名")}</span>
       {profile.name ? <code dir="ltr">cage {profile.name}</code> : <span>{tr("未设置")}</span>}
     </p>
-    <ProfileUsage quota={profile.quota} state={usage.state} />
+    {profile.auth_method === "console"
+      ? <div className="claude-console-billing">{tr("Console 按量计费（无订阅额度窗口）")}</div>
+      : <ProfileUsage quota={profile.quota} state={usage.state} />}
     {hasRoutingConfig && !configOpen && (
       <div className="claude-config-chips">
         {desktopNetwork && boundNodeName && (
@@ -427,6 +433,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
         <dl className="claude-account-details">
           {!!profile.number && <div><dt>{tr("Cage 编号")}</dt><dd><bdi>{accountNumber(profile.number)}</bdi></dd></div>}
           <div><dt>{tr("Cage ID")}</dt><dd><code dir="ltr">{profile.id}</code></dd></div>
+          <div><dt>{tr("登录方式")}</dt><dd>{profile.auth_method === "console" ? tr("Claude Console（API 计费）") : tr("Claude.ai 订阅")}</dd></div>
           <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{profile.email}</bdi> : "—"}</dd></div>
         </dl>
         <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />
@@ -479,7 +486,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
       {fromTerminal ? <span className="claude-profile-source">{tr("普通终端账号")}</span> :
         <button className="quiet-button" disabled={busy || !!environment || active > 0} onClick={() => perform(async () => {
           if (profile.browser_profile && !(await openAccountBrowser(profile))) return;
-          await login(profile.id, undefined, profile.browser_profile);
+          await login(profile.id, undefined, profile.browser_profile, profile.auth_method === "console" ? "console" : "");
         })}>
           <TerminalSquare size={14} />{profile.status === "ready" ? tr("重新授权 Code") : tr("授权 Code")}</button>}
       <button type="button" className={`quiet-button claude-config-toggle ${configOpen ? "open" : ""}`} aria-expanded={configOpen} onClick={() => setConfigOpen(!configOpen)}>
@@ -513,6 +520,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
   const [openLoginTerminal, setOpenLoginTerminal] = useState("");
   const [schedulingOpen, setSchedulingOpen] = useState(false);
   const [node, setNode] = useState("");
+  const [loginMethod, setLoginMethod] = useState("claudeai");
   const [browserFirst, setBrowserFirst] = useState(false);
   const [browserLabel, setBrowserLabel] = useState("");
   const nodeAvailable = !node || proxySources.some(source => source.nodes.some(n => n.id === node && !n.blocked_reason && !n.relay_required));
@@ -659,7 +667,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
           <span>{store.scheduling.mode === "sequential" ? tr("顺序优先") : tr("均衡分配")}</span>
         </button>
         <button className="primary" disabled={busy || !!enrollmentID || environmentBusy || !!environment}
-          aria-expanded={adding} onClick={() => { setAdding(!adding); setBrowserFirst(false); setBrowserLabel(""); }}><Plus size={15} />{tr("添加账号")}</button>
+          aria-expanded={adding} onClick={() => { setAdding(!adding); setBrowserFirst(false); setBrowserLabel(""); setLoginMethod("claudeai"); }}><Plus size={15} />{tr("添加账号")}</button>
       </div>
     </div>
     {schedulingOpen && (
@@ -687,7 +695,7 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
           setAdding(false);
           await openAccountBrowser(entry);
         } else {
-          await login(undefined, node);
+          await login(undefined, node, false, loginMethod === "console" ? "console" : "");
           setAdding(false);
         }
       });
@@ -695,6 +703,10 @@ export function ClaudeAccountsPanel({ proxySources, desktopNetwork, store, runni
       {browserFirst && <label>{tr("账号浏览器名称")}
         <input value={browserLabel} maxLength={64} required onChange={event => setBrowserLabel(event.target.value)} />
       </label>}
+      {!browserFirst && <label>{tr("登录方式")}<InlineSelect aria-label={tr("登录方式")} value={loginMethod} onValueChange={setLoginMethod}>
+        <option value="claudeai">{tr("Claude.ai 订阅")}</option>
+        <option value="console">{tr("Claude Console（API 计费）")}</option>
+      </InlineSelect></label>}
       {desktopNetwork && !!proxySources.length && <label>{tr("账号出口")}<InlineSelect aria-label={tr("新账号出口")} value={node} onValueChange={setNode}>
         <option value="">{tr("跟随环境出口")}</option>
         {proxySources.map(source=><optgroup key={source.id} label={source.name}>{source.nodes.map(n=><option value={n.id} key={n.id} disabled={Boolean(n.blocked_reason || n.relay_required)}>{n.blocked_reason ? tr("{0}（需迁移）", n.name) : n.name}</option>)}</optgroup>)}

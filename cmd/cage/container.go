@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"syscall"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
@@ -134,7 +135,11 @@ func containerOperation(configPath string, args []string, cfg cage.Config, keepP
 	case "update-tools":
 		return true, workbench.RunMaintenanceScript(ctx, configPath, cage.ToolsUpdateScriptFor(os.Getenv(cage.InstallTLS12Env) == "1"), os.Stdout, os.Stderr)
 	case "login":
-		return true, workbench.RunEnvironmentCommand(ctx, configPath, []string{"claude", "auth", "login"}, os.Stdin, os.Stdout, os.Stderr, true)
+		cmd := []string{"claude", "auth", "login"}
+		if slices.Contains(args[1:], "--console") {
+			cmd = append(cmd, "--console")
+		}
+		return true, workbench.RunEnvironmentCommand(ctx, configPath, cmd, os.Stdin, os.Stdout, os.Stderr, true)
 	case "shell":
 		return true, workbench.RunEnvironmentCommand(ctx, configPath, []string{"/bin/bash", "-l"}, os.Stdin, os.Stdout, os.Stderr, true)
 	case "claude":

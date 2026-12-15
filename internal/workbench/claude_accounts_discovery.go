@@ -16,6 +16,7 @@ type claudeDetected struct {
 	Email          string       `json:"email"`
 	Organization   string       `json:"organization,omitempty"`
 	Plan           string       `json:"plan,omitempty"`
+	AuthMethod     string       `json:"auth_method,omitempty"`
 	Quota          *claudeQuota `json:"quota,omitempty"`
 	CheckedAt      int64        `json:"checked_at"`
 	UsageStatus    string       `json:"usage_status,omitempty"`
@@ -53,7 +54,7 @@ func (list claudeAccountList) bySubject(subject string) *claudeAccount {
 	}
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
-		if a.Email != "" && claudeIdentityHash(a.Email, a.Organization) == subject {
+		if a.Email != "" && a.subject() == subject {
 			return a
 		}
 	}
@@ -208,7 +209,7 @@ func (s *Server) claudePanelView(ctx context.Context) (claudePanel, claudeAccoun
 	for i := range view.Accounts {
 		view.Accounts[i].claudeAccount = list.Accounts[i]
 		a := &view.Accounts[i]
-		a.UsageChecking = !a.CodeUnlinked && m.usageActive[claudeIdentityHash(a.Email, a.Organization)] != nil
+		a.UsageChecking = !a.CodeUnlinked && m.usageActive[a.subject()] != nil
 		a.Notices = notices[a.guestID()]
 	}
 	return view, list, nil

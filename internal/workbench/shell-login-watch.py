@@ -35,9 +35,11 @@ def signature():
     # account identity is relevant; the official CLI confirms every change.
     try:
         with (home / ".claude.json").open() as file:
-            account = json.load(file).get("oauthAccount") or {}
+            parsed = json.load(file)
+            account = parsed.get("oauthAccount") or {}
         subject = (account.get("accountUuid"), account.get("emailAddress"),
-                   account.get("organizationUuid"))
+                   account.get("organizationUuid"), account.get("billingType"),
+                   bool(parsed.get("primaryApiKey")))
     except (OSError, ValueError, AttributeError):
         subject = ()
     return credential, subject if any(subject) else ()

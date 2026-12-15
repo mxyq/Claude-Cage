@@ -17,6 +17,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
   const menu = useRef(null);
   const [configuring, setConfiguring] = useState(false);
   const [account, setAccount] = useState("auto");
+  const [loginMethod, setLoginMethod] = useState("claudeai");
   const [handoff, setHandoff] = useState(false);
   const manualAccount = useRef(false);
   const manualHandoff = useRef(false);
@@ -91,6 +92,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     if (!usesOfficialCLI) { onSelect("claude"); return; }
     manualAccount.current = false;
     manualHandoff.current = false;
+    setLoginMethod("claudeai");
     applyAccount(defaultTerminalAccount(accounts));
     setConfiguring(true);
     void profiles.load();
@@ -110,15 +112,21 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
         <InlineSelect inline aria-label={tr("启动账号")} value={account} disabled={busy} onValueChange={selectAccount}>
           <option value="auto" disabled={autoDisabled}>{tr("自动选择账号")}</option>
           {(accounts || []).map(a => <option key={a.id} value={a.id}>
-            {`#${String(a.number).padStart(2, "0")} ${a.label}${a.status === "ready" ? "" : " · " + tr("需要登录")}`}
+            {`#${String(a.number).padStart(2, "0")} ${a.label}${a.auth_method === "console" ? " · Console" : ""}${a.status === "ready" ? "" : " · " + tr("需要登录")}`}
           </option>)}
           <option value="login">{tr("在此终端登录")}</option>
         </InlineSelect>
       </label>
+      {account === "login" && <label>{tr("登录方式")}
+        <InlineSelect inline aria-label={tr("登录方式")} value={loginMethod} disabled={busy} onValueChange={setLoginMethod}>
+          <option value="claudeai">{tr("Claude.ai 订阅")}</option>
+          <option value="console">{tr("Claude Console（API 计费）")}</option>
+        </InlineSelect>
+      </label>}
       <label className="check-line"><input type="checkbox" checked={handoff} disabled={busy}
         onChange={e => { manualHandoff.current = true; setHandoff(e.target.checked); }} />{tr("额度用尽后自动接续")}</label>
       {handoff && <small>{tr(handoffNote)}</small>}
-      <button className="primary" disabled={busy || (autoDisabled && account === "auto")} onClick={() => onSelect("claude", account, handoff)}>{tr("创建 Claude Code 终端")}</button>
+      <button className="primary" disabled={busy || (autoDisabled && account === "auto")} onClick={() => onSelect("claude", account, handoff, account === "login" && loginMethod === "console" ? "console" : "")}>{tr("创建 Claude Code 终端")}</button>
     </div>;
   }
   return (

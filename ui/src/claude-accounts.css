@@ -395,6 +395,24 @@
   font-size: 0.72rem;
   font-weight: 560;
 }
+.claude-profile-console {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line-subtle));
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.claude-console-billing {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--chrome);
+  border: 1px solid var(--line-subtle);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
 .claude-profile-meta { gap: 6px; margin-top: 4px; color: var(--muted); font-size: 0.7857rem; }
 .claude-profile-email { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .claude-status-pill {

@@ -1,5 +1,5 @@
 {
-"share.unmounted": "El recurso compartido base se desmontó y la máquina virtual sigue en ejecución. Guarde el trabajo, detenga el entorno y vuelva a iniciarlo para montarlo de nuevo; las sesiones en curso se interrumpen. Esta vez no se reinicia solo.",
+  "share.unmounted": "El recurso compartido base se desmontó y la máquina virtual sigue en ejecución. Guarde el trabajo, detenga el entorno y vuelva a iniciarlo para montarlo de nuevo; las sesiones en curso se interrumpen. Esta vez no se reinicia solo.",
   "browser.ssh.forward": "Error al conectar con el navegador: el entorno responde, pero el componente del navegador no aceptó el reenvío; puede que aún se esté iniciando o que esté detenido. Espera a que el entorno termine de iniciarse y vuelve a conectar el navegador; si el error continúa, reinicia el entorno.",
   "browser.ssh.host_key": "Error al conectar con el navegador: no se pudo verificar la clave de host SSH del entorno. Vuelve a comprobar el entorno en la configuración; si el error continúa, exporta un paquete de diagnóstico.",
   "browser.ssh.auth": "Error al conectar con el navegador: el entorno rechazó la autenticación SSH. Vuelve a comprobar el entorno en la configuración o reinícialo; si el error continúa, exporta un paquete de diagnóstico.",
@@ -3735,5 +3735,10 @@
   "知道了": "Entendido",
   "收起 {0} 的工具栏": "Contraer la barra de herramientas de {0}",
   "展开 {0} 的工具栏": "Expandir la barra de herramientas de {0}",
-  "下载次数": "Descargas"
+  "下载次数": "Descargas",
+  "登录方式": "Método de inicio de sesión",
+  "Claude.ai 订阅": "Suscripción de Claude.ai",
+  "Claude Console（API 计费）": "Claude Console (facturación API)",
+  "Console 按量计费（无订阅额度窗口）": "Facturación por uso de Console (sin cuotas de suscripción)",
+  "授权 Console Code": "Autorizar Console Code"
 }

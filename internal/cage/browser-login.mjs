@@ -79,9 +79,12 @@ export class LoginBrowser {
     try {
       const url = new URL(raw.url);
       if (["https:", "http:"].includes(url.protocol)) origin = url.origin;
-      resumeAuthorization = Boolean(entry?.authorization && entry.authorization.targetId === raw.targetId &&
-        ["https://claude.ai", "https://claude.com"].includes(origin) &&
-        /^\/(?:cai\/)?(?:new\/?)?$/.test(url.pathname));
+      resumeAuthorization = Boolean(entry?.authorization && entry.authorization.targetId === raw.targetId && (
+        (["https://claude.ai", "https://claude.com"].includes(origin) &&
+          /^\/(?:cai\/)?(?:new\/?)?$/.test(url.pathname)) ||
+        (["https://console.anthropic.com", "https://platform.claude.com", "https://platform.anthropic.com"].includes(origin) &&
+          /^\/(?:dashboard|workbench|settings)?\/?$/.test(url.pathname))
+      ));
     } catch {}
     return { ...raw, login: true, resumeAuthorization, incognito: entry?.private ?? previous?.incognito, url: origin, title: "账号授权" };
   }

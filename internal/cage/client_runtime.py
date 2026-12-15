@@ -142,25 +142,60 @@ def changed_login(config, previous):
     meta = config / ".claude.json"
     if not meta.is_file() and config == (Path.home() / ".claude").resolve():
         meta = Path.home() / ".claude.json"
+    creds = config / ".credentials.json"
     try:
         info = meta.stat()
-        stamp = f"{info.st_ino}:{info.st_mtime_ns}:{info.st_size}"
+        try:
+            cinfo = creds.stat()
+            cstamp = f"{cinfo.st_ino}:{cinfo.st_mtime_ns}:{cinfo.st_size}"
+        except OSError:
+            cstamp = ""
+        stamp = f"{info.st_ino}:{info.st_mtime_ns}:{info.st_size}|{cstamp}"
         if stamp == previous or info.st_size > 16 << 20:
             return {"stamp": stamp}
         with meta.open("rb") as stream:
             body = stream.read((16 << 20) + 1)
         if len(body) > 16 << 20:
             return {"stamp": stamp}
-        account = json.loads(body).get("oauthAccount") or {}
+        parsed = json.loads(body)
+        account = parsed.get("oauthAccount") or {}
         email = (account.get("emailAddress") or "").strip().lower()
         org = (account.get("organizationUuid") or "").strip()
-        subject = hashlib.sha256(f"{email}\n{org}".encode()).hexdigest() if email else ""
+        billing = (account.get("billingType") or account.get("authMethod") or "").strip().lower()
+        cred_method = ""
+        if cstamp:
+            try:
+                cdata = json.loads(creds.read_text(encoding="utf-8"))
+                if isinstance(cdata, dict):
+                    oauth = cdata.get("claudeAiOauth")
+                    if isinstance(oauth, dict) and oauth.get("accessToken"):
+                        sub = (oauth.get("subscriptionType") or "").strip().lower()
+                        cred_method = "console" if sub == "console" else "claude.ai"
+                    elif cdata:
+                        cred_method = "console"
+            except (OSError, ValueError, TypeError):
+                pass
+        if billing in ("api", "console") or (parsed.get("primaryApiKey") and cred_method != "claude.ai"):
+            method = "console"
+            known = True
+        elif cred_method:
+            method = cred_method
+            known = True
+        else:
+            method = "claude.ai"
+            known = False
+        sub_claude = hashlib.sha256(f"{email}\n{org}".encode()).hexdigest() if email else ""
+        sub_console = hashlib.sha256(f"{email}\n{org}\nconsole".encode()).hexdigest() if email else ""
+        subject = sub_console if method == "console" else sub_claude
         try:
             marker = json.loads(login_marker(config).read_text())
             owner = marker["owner"] if time.time() <= marker["until"] else ""
         except (OSError, ValueError, KeyError, TypeError):
             owner = ""
-        return {"stamp": stamp, "subject": subject, "owner": owner}
+        result = {"stamp": stamp, "subject": subject, "owner": owner}
+        if not known and sub_console:
+            result["console_subject"] = sub_console
+        return result
     except (OSError, ValueError, AttributeError):
         return {}
 
@@ -172,7 +207,10 @@ def changed_prompt_login(state):
     hint = changed_login(Path(state["config"]), state.get("login_check", ""))
     if hint.get("stamp") and hint["stamp"] != state.get("login_check"):
         state["login_check"] = hint["stamp"]
-        state["login_identity"] = hint.get("subject", "")
+        candidate = hint.get("subject", "")
+        if candidate != expected and hint.get("console_subject") == expected:
+            candidate = expected
+        state["login_identity"] = candidate
     return bool(state.get("login_identity")) and state["login_identity"] != expected
 
 

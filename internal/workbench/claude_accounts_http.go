@@ -103,7 +103,7 @@ func (s *Server) mutateClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 			if a == nil {
 				break
 			}
-			active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]
+			active := m.usageActive[a.subject()]
 			if active == nil {
 				break
 			}
@@ -284,7 +284,7 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 		if a == nil {
 			return list, nil
 		}
-		active := m.usageActive[claudeIdentityHash(a.Email, a.Organization)]
+		active := m.usageActive[a.subject()]
 		if active == nil {
 			break
 		}
@@ -341,7 +341,7 @@ func (s *Server) deleteClaudeAccount(ctx context.Context, id string) (claudeAcco
 	}
 	list.Accounts = slices.DeleteFunc(list.Accounts, func(item claudeAccount) bool { return item.ID == id })
 	if removed.Email != "" {
-		list.dismissDefault(claudeIdentityHash(removed.Email, removed.Organization))
+		list.dismissDefault(removed.subject())
 	}
 	if removed.DesktopInstanceID != "" && removed.DesktopInstanceID != "default" {
 		delete(list.DesktopLabels, removed.DesktopInstanceID)
@@ -412,7 +412,7 @@ func (s *Server) pollClaudeAccounts(list claudeAccountList) {
 	var oldest time.Time
 	for _, a := range list.Accounts {
 		attempt := m.attempted[a.ID]
-		if m.usageActive[claudeIdentityHash(a.Email, a.Organization)] == nil && a.Source != "default" && !a.CodeUnlinked && a.Enabled && now.Sub(attempt) >= time.Minute && (id == "" || attempt.Before(oldest)) {
+		if m.usageActive[a.subject()] == nil && a.Source != "default" && !a.CodeUnlinked && a.Enabled && now.Sub(attempt) >= time.Minute && (id == "" || attempt.Before(oldest)) {
 			id, oldest = a.ID, attempt
 		}
 	}
@@ -641,7 +641,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 						}
 					}
 				} else {
-					list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProxyNodeID: list.PendingProxyNode})
+					list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProxyNodeID: list.PendingProxyNode, AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
 					list.undismissDefault(reading.subject())
 					err = list.observe(id, reading, time.Now())
 					notice = "已保存 Claude 账号，可在创建实例时选择"
@@ -671,7 +671,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 			case "duplicate", "changed":
 				notice = errAccountBrowserIdentity.Error()
 			}
-		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && claudeIdentityHash(a.Email, a.Organization) != reading.subject()) {
+		} else if a := list.find(id); a != nil && reading.subject() != "" && (a.CodeUnlinked || a.Email != "" && a.subject() != reading.subject()) {
 			_, err = s.archiveCodeReading(ctx, &list, guestID, reading)
 			if err == nil {
 				if m.loginAccount == "" || m.loginAccount == id {

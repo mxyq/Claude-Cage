@@ -24,18 +24,22 @@ func (s *Server) startCodeLogin(input terminalRequest, expectedID string) (*term
 	}
 	draft := claudeSelection{ID: expectedID, GuestID: randomToken()[:24]}
 	existingProfile := false
+	loginMethod := input.LoginMethod
 	if expectedID != "" {
 		a, err := s.accountForRoute(expectedID)
 		if err != nil {
 			done()
 			return nil, err
 		}
+		if loginMethod == "" && a.isConsole() {
+			loginMethod = "console"
+		}
 		if a.BrowserProfile || a.Source == "managed" && !a.CodeUnlinked && a.Email != "" {
 			draft.GuestID = a.guestID()
 			existingProfile = true
 		}
 	}
-	login, err := s.createTerminalLocked(terminalRequest{Kind: "claude-login", Workspace: input.Workspace, loginDraft: &draft, requestContext: input.requestContext})
+	login, err := s.createTerminalLocked(terminalRequest{Kind: "claude-login", Workspace: input.Workspace, LoginMethod: loginMethod, loginDraft: &draft, requestContext: input.requestContext})
 	if err != nil {
 		done()
 		return nil, err

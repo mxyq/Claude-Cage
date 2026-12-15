@@ -1001,6 +1001,49 @@ else:
         self.assertEqual(observed["quota"]["seven_day"]["used_percentage"], 67)
         self.assertEqual(observed["quota"]["seven_day"]["resets_at"], 0)
 
+    def test_console_login_auth_method_subject_isolation_and_usage(self):
+        sub_claude = helper.subject({"logged_in": True, "email": self.email, "organization": "test-org"})
+        sub_console = helper.subject({"logged_in": True, "email": self.email, "organization": "test-org", "auth_method": "console"})
+        self.assertEqual(sub_claude, self.subject)
+        self.assertNotEqual(sub_claude, sub_console)
+        self.assertEqual(sub_console, hashlib.sha256(f"{self.email}\ntest-org\nconsole".encode()).hexdigest())
+
+        # Console authMethod variants are accepted while raw ANTHROPIC_API_KEY env override stays logged out.
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "console"}, {}), "console")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "oauth_token"}, {}), "console")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "oauth_token"}, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}), "")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "api_key", "apiKeySource": "/login managed key"}, {}), "console")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "api_key", "apiKeySource": "/login managed key"}, {"ANTHROPIC_API_KEY": "sk"}), "")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}, {}), "")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "claude.ai", "billingType": "api"}, {}), "console")
+        self.assertEqual(helper._normalize_auth_method({"authMethod": "claude.ai"}, {}), "claude.ai")
+
+        # Profile with primaryApiKey is not discarded as an unused login profile.
+        base = self.home / "console-draft"
+        (base / "config").mkdir(parents=True)
+        (base / "config/.claude.json").write_text(json.dumps({"primaryApiKey": "sk-ant-console"}))
+        self.assertFalse(helper.unused_login_profile(base))
+
+        # query_usage skips invoke_usage for Console accounts and reports not_applicable.
+        console_reading = {"logged_in": True, "email": self.email, "organization": "test-org", "plan": None, "auth_method": "console"}
+        with patch.object(helper, "identity", return_value=console_reading), patch.object(helper, "invoke_usage", side_effect=AssertionError("must not invoke subscription usage for Console")):
+            usage = helper.query_usage("claude", self.env, base, sub_console)
+        self.assertEqual(usage["usage_status"], "not_applicable")
+        self.assertEqual(usage["auth_method"], "console")
+
+        # Login mode passes --console when requested and rejects unknown login flags.
+        captured = []
+        login_env = {**self.env, "CAGE_CLI_ACCOUNT_ROOT": str(self.home / "accounts"), "CAGE_CLI_BINARY": str(self.home / ".local/bin/claude")}
+        with patch.dict(os.environ, login_env), patch.dict(helper._controller_context, login_env), \
+                patch.object(helper.subprocess, "call", side_effect=lambda cmd, **kw: captured.append(cmd) or 0), \
+                patch.object(helper.subprocess, "run"), patch.object(helper, "OPEN", "/bin/true"):
+            self.assertEqual(helper.main(["login", FIRST, "--console"]), 0)
+        self.assertIn("--console", captured[-1])
+        self.assertNotIn("--claudeai", captured[-1])
+        with self.assertRaises(ValueError):
+            with patch.dict(os.environ, login_env), patch.dict(helper._controller_context, login_env):
+                helper.main(["login", FIRST, "--invalid-flag"])
+
 
 class SharedPluginsMcpAndMemoryTests(unittest.TestCase):
     """Cross-account sharing of plugins, MCP servers, memory and instructions."""

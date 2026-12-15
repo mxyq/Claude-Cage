@@ -38,6 +38,9 @@ func (list *claudeAccountList) prepareCLIAccounts() error {
 		// Email in the registry comes from an authenticated client observation.
 		email := (claudeGuestSnapshot{Email: a.Email, LoggedIn: true}).email()
 		local, _, _ := strings.Cut(email, "@")
+		if a.isConsole() && local != "" {
+			return local + "-console"
+		}
 		return local
 	})
 	for _, i := range pending {

@@ -1,5 +1,5 @@
 {
-"share.unmounted": "Galka la wadaago ee aasaasiga ah waa laga furay, mashiinka dalwaddu weli wuu socdaa. Kaydi shaqada, jooji deegaanka kadibna dib u bilow si loo dhejiyo; fadhiyada socda waa la jaraa. Markan si toos ah looma bilaabayo.",
+  "share.unmounted": "Galka la wadaago ee aasaasiga ah waa laga furay, mashiinka dalwaddu weli wuu socdaa. Kaydi shaqada, jooji deegaanka kadibna dib u bilow si loo dhejiyo; fadhiyada socda waa la jaraa. Markan si toos ah looma bilaabayo.",
   "browser.ssh.forward": "Ku xidhidda browser-ka way fashilantay: deegaanka waa lagu xidhay, laakiin qaybta browser-ku ma aqbalin gudbinta; waxa laga yaabaa inay weli bilaabanayso ama joogsatay. Sug ilaa deegaanku dhammeeyo bilaabashada, kadibna dib ugu xidh browser-ka; haddii ay sii socoto, dib u bilow deegaanka.",
   "browser.ssh.host_key": "Ku xidhidda browser-ka way fashilantay: xaqiijinta furaha martigeliyaha SSH ee deegaanka way fashilantay. Dib u hubi deegaanka gudaha Dejinta; haddii ay sii socoto, dhoofi xidhmada baadhista.",
   "browser.ssh.auth": "Ku xidhidda browser-ka way fashilantay: deegaanku wuu diiday aqoonsiga SSH. Dib u hubi deegaanka gudaha Dejinta ama dib u bilow; haddii ay sii socoto, dhoofi xidhmada baadhista.",
@@ -3735,5 +3735,10 @@
   "知道了": "Waan fahmay",
   "收起 {0} 的工具栏": "Laab bar-ka qalabka ee {0}",
   "展开 {0} 的工具栏": "Balaadhi bar-ka qalabka ee {0}",
-  "下载次数": "Soo dejinta"
+  "下载次数": "Soo dejinta",
+  "登录方式": "Habka gelitaanka",
+  "Claude.ai 订阅": "Isdiiwaangelinta Claude.ai",
+  "Claude Console（API 计费）": "Claude Console (biilka API)",
+  "Console 按量计费（无订阅额度窗口）": "Biilka isticmaalka Console (ma leh xadka isdiiwaangelinta)",
+  "授权 Console Code": "Oggolow Console Code"
 }

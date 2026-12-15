@@ -41,6 +41,7 @@ type claudeAccount struct {
 	Email                   string       `json:"email,omitempty"`
 	Organization            string       `json:"organization,omitempty"`
 	Plan                    string       `json:"plan,omitempty"`
+	AuthMethod              string       `json:"auth_method,omitempty"`
 	HandoffGroup            string       `json:"handoff_group,omitempty"`
 	Quota                   *claudeQuota `json:"quota,omitempty"`
 	CheckedAt               int64        `json:"checked_at,omitempty"`
@@ -68,6 +69,7 @@ type claudeGuestSnapshot struct {
 	Email          string       `json:"email"`
 	Organization   string       `json:"organization"`
 	Plan           string       `json:"plan"`
+	AuthMethod     string       `json:"auth_method,omitempty"`
 	Quota          *claudeQuota `json:"quota"`
 }
 
@@ -187,6 +189,10 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.Source == "" {
 			a.Source = "managed"
 		}
+		if a.AuthMethod != "" && a.AuthMethod != "claude.ai" && a.AuthMethod != "console" {
+			return list, errors.New("Claude 账号文件含无效的认证方式，请从备份恢复")
+		}
+		a.AuthMethod = normalizeClaudeAuthMethod(a.AuthMethod)
 		if a.ProxyNodeID != "" && !validClaudeID(a.ProxyNodeID) || !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
@@ -340,9 +346,31 @@ func (r claudeGuestSnapshot) email() string {
 	return email
 }
 
+func normalizeClaudeAuthMethod(method string) string {
+	if strings.EqualFold(strings.TrimSpace(method), "console") {
+		return "console"
+	}
+	return ""
+}
+
+func normalizeLoginMethod(method string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "", "claudeai", "claude.ai":
+		return "", nil
+	case "console":
+		return "console", nil
+	default:
+		return "", errors.New("不支持的 Claude 登录方式")
+	}
+}
+
+func (a claudeAccount) isConsole() bool {
+	return normalizeClaudeAuthMethod(a.AuthMethod) == "console"
+}
+
 func (r claudeGuestSnapshot) subject() string {
 	if email := r.email(); email != "" {
-		return claudeIdentityHash(email, r.Organization)
+		return claudeAccountIdentityHash(email, r.Organization, r.AuthMethod)
 	}
 	return ""
 }
@@ -365,17 +393,18 @@ func (list claudeAccountList) observe(id string, observed claudeGuestSnapshot, n
 		return nil
 	}
 	organization := strings.TrimSpace(observed.Organization)
-	if a.Email != "" && (!strings.EqualFold(a.Email, email) || a.Organization != organization) {
+	authMethod := normalizeClaudeAuthMethod(observed.AuthMethod)
+	if a.Email != "" && (!strings.EqualFold(a.Email, email) || a.Organization != organization || normalizeClaudeAuthMethod(a.AuthMethod) != authMethod) {
 		a.Status = "changed"
 		return nil
 	}
 	for _, other := range list.Accounts {
-		if other.ID != id && strings.EqualFold(other.Email, email) && other.Organization == organization {
+		if other.ID != id && strings.EqualFold(other.Email, email) && other.Organization == organization && normalizeClaudeAuthMethod(other.AuthMethod) == authMethod {
 			a.Status = "duplicate"
 			return nil
 		}
 	}
-	a.Status, a.Email, a.Organization, a.Plan = "ready", email, organization, observed.Plan
+	a.Status, a.Email, a.Organization, a.Plan, a.AuthMethod = "ready", email, organization, observed.Plan, authMethod
 	a.mergeQuota(observed.Quota, now)
 	return nil
 }
@@ -414,9 +443,17 @@ func (a *claudeAccount) mergeQuota(q *claudeQuota, now time.Time) bool {
 	return true
 }
 
-func claudeIdentityHash(email, organization string) string {
-	digest := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email)) + "\n" + strings.TrimSpace(organization)))
+func claudeAccountIdentityHash(email, organization, authMethod string) string {
+	raw := strings.ToLower(strings.TrimSpace(email)) + "\n" + strings.TrimSpace(organization)
+	if normalizeClaudeAuthMethod(authMethod) == "console" {
+		raw += "\nconsole"
+	}
+	digest := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(digest[:])
+}
+
+func claudeIdentityHash(email, organization string) string {
+	return claudeAccountIdentityHash(email, organization, "")
 }
 
 // A fully used window still blocks new sessions until its actual reset, even
@@ -585,7 +622,7 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
 		q, ok := readings[a.guestID()]
-		if a.Enabled && a.Status == "ready" && ok && q.Identity == claudeIdentityHash(a.Email, a.Organization) {
+		if a.Enabled && a.Status == "ready" && ok && q.Identity == a.subject() {
 			if a.mergeQuota(&q.claudeQuota, now) {
 				updated = true
 			}
@@ -626,7 +663,7 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 		return empty, errNoClaudeAllocation
 	}
 	a := list.find(selected)
-	return claudeSelection{ID: selected, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}, nil
+	return claudeSelection{ID: selected, GuestID: a.guestID(), Subject: a.subject()}, nil
 }
 
 // Start at the account following the last allocation. Among eligible accounts,

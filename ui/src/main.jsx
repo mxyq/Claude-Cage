@@ -825,12 +825,13 @@ function App() {
     setTerminalChoice(previous => previous?.anchor === anchor ? null
       : { path: tab.workspace, anchor, split: { target: tab.id, side } });
   };
-  const createTerminal = async (path, kind, accountId, autoHandoff, split) => {
+  const createTerminal = async (path, kind, accountId, autoHandoff, split, loginMethod = "") => {
     setTerminalChoice(null);
     const result = await api("/terminals", {
       workspace: path, kind,
       ...(accountId && { claude_account_id: accountId }),
       ...(autoHandoff !== undefined && { auto_handoff: autoHandoff }),
+      ...(loginMethod && { login_method: loginMethod }),
     });
     showTerminal(result, split);
     sessionsChanged();
@@ -846,11 +847,12 @@ function App() {
     return accountDesktops.act(entry, "browser");
   };
   const cancelAccountLogin = () => api("/terminals/" + enrollmentID, undefined, "DELETE");
-  const authorizeAccount = async (id, proxyNode, browserProfile = false) => {
+  const authorizeAccount = async (id, proxyNode, browserProfile = false, loginMethod = "") => {
     browserDismissed.current = false;
     const result = await api("/terminals", {
       kind: "claude-login", background_login: true,
       ...(id ? { claude_account_id: id } : { login_proxy_node: proxyNode || "" }),
+      ...(loginMethod ? { login_method: loginMethod } : {}),
     });
     terminalListRevision.current++;
     accountLogin.current = result.id;
@@ -942,7 +944,7 @@ function App() {
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
       onClose={() => setTerminalChoice(null)}
-      onSelect={(kind, accountId, autoHandoff) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split).catch((e) => notify(e.message))} />
+      onSelect={(kind, accountId, autoHandoff, loginMethod) => createTerminal(terminalChoice.path, kind, accountId, autoHandoff, terminalChoice.split, loginMethod).catch((e) => notify(e.message))} />
   );
   const openEditor = async (path = workspace) => {
     if (!path) { setProjectDialog({}); return; }

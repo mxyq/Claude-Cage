@@ -1,0 +1,135 @@
+name: Fork build and release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optional completed ci.yml run ID to publish without rebuilding
+        required: false
+        type: string
+      tag:
+        description: Release tag name (defaults to v<VERSION>)
+        required: false
+        type: string
+      prerelease:
+        description: Publish as a GitHub pre-release
+        required: false
+        default: true
+        type: boolean
+      include_macos_intel:
+        description: Include Intel macOS build when building fresh
+        required: false
+        default: true
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: cage-fork-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  macos:
+    if: github.repository != 'Lee-xeo/Claude-Cage' && inputs.run_id == ''
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      ref: ${{ github.sha }}
+      release: false
+      artifact_name: cage-macos-arm64-test
+  macos-intel:
+    if: github.repository != 'Lee-xeo/Claude-Cage' && inputs.run_id == '' && inputs.include_macos_intel
+    uses: ./.github/workflows/macos-intel-build.yml
+    with:
+      ref: ${{ github.sha }}
+      release: false
+      artifact_name: cage-macos-amd64-test
+  windows:
+    if: github.repository != 'Lee-xeo/Claude-Cage' && inputs.run_id == ''
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      ref: ${{ github.sha }}
+      release: false
+      artifact_name: cage-windows-amd64-test
+      all_windows_versions: false
+  linux:
+    if: github.repository != 'Lee-xeo/Claude-Cage' && inputs.run_id == ''
+    uses: ./.github/workflows/linux-build.yml
+    with:
+      ref: ${{ github.sha }}
+      release: false
+      artifact_name: cage-linux-amd64-test
+  publish:
+    needs: [macos, macos-intel, windows, linux]
+    if: >-
+      always() &&
+      github.repository != 'Lee-xeo/Claude-Cage' &&
+      (inputs.run_id != '' ||
+       needs.macos.result == 'success' ||
+       needs.macos-intel.result == 'success' ||
+       needs.windows.result == 'success' ||
+       needs.linux.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download platform artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p _output/fork-release/raw _output/fork-release/assets
+          run_id="${SOURCE_RUN_ID:-$GITHUB_RUN_ID}"
+          for name in \
+            cage-macos-arm64-test \
+            cage-macos-amd64-test \
+            cage-windows-amd64-test-windows-2025 \
+            cage-linux-amd64-test; do
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "_output/fork-release/raw/$name" || echo "Skipping unavailable artifact: $name"
+          done
+          while IFS= read -r -d '' file; do
+            cp "$file" _output/fork-release/assets/
+          done < <(find _output/fork-release/raw -type f \( -name 'Cage-*.tar.gz' -o -name 'Cage-*.dmg' -o -name 'Cage-*.exe' -o -name 'Cage-*.deb' \) -print0)
+          ls -lh _output/fork-release/assets
+          test -n "$(ls -A _output/fork-release/assets)" || { echo 'No platform release files were collected.' >&2; exit 1; }
+          (cd _output/fork-release/assets && sha256sum -- * > SHA256SUMS)
+          cat _output/fork-release/assets/SHA256SUMS
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          tag="${REQUESTED_TAG:-v$version}"
+          run_id="${SOURCE_RUN_ID:-$GITHUB_RUN_ID}"
+          notes_file=$(mktemp)
+          cat > "$notes_file" <<EOF
+          ## Claude Cage $tag
+
+          Built via GitHub Actions run #$run_id from commit \`$GITHUB_SHA\`.
+
+          ### Highlights
+          - Support signing in with **Claude Console (API billing)** in terminal (\`cage login --console\`, workbench account panel, new Claude terminal menu) and **Claude Desktop** (API login -> Claude Console).
+          - Subscription (\`claude.ai\`) and Console (\`console\`) logins for the same email/organization are managed as **two completely separate accounts** in Cage (separate profiles, Desktop instances, CLI names, and proxy routing).
+
+          > Note: Fork builds are unsigned / ad-hoc signed community packages. Verify checksums against \`SHA256SUMS\`.
+          EOF
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" _output/fork-release/assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file"
+          else
+            extra=()
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              extra+=(--prerelease)
+            fi
+            gh release create "$tag" _output/fork-release/assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Claude Cage $tag" \
+              --notes-file "$notes_file" \
+              "${extra[@]}"
+          fi

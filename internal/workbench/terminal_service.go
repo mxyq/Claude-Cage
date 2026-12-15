@@ -31,6 +31,7 @@ type terminalRequest struct {
 	programStatusID string
 	BackgroundLogin bool    `json:"background_login,omitempty"`
 	LoginProxyNode  *string `json:"login_proxy_node,omitempty"`
+	LoginMethod     string  `json:"login_method,omitempty"`
 	Workspace       string  `json:"workspace"`
 	Kind            string  `json:"kind"`
 	ClaudeAccountID string  `json:"claude_account_id"`
@@ -314,6 +315,14 @@ func (s *Server) createTerminal(input terminalRequest) (*terminalSession, error)
 	if input.BackgroundLogin && input.Kind != "claude-login" {
 		return nil, errors.New("后台授权只能用于 Claude 登录")
 	}
+	loginMethod, err := normalizeLoginMethod(input.LoginMethod)
+	if err != nil {
+		return nil, err
+	}
+	if loginMethod != "" && input.Kind != "claude-login" && !(input.Kind == "claude" && input.ClaudeAccountID == "login") {
+		return nil, errors.New("登录方式只能用于 Claude 登录")
+	}
+	input.LoginMethod = loginMethod
 	if input.AutoHandoff != nil && input.Kind != "claude" {
 		return nil, errors.New("只有 Claude Code 会话可选择自动接续")
 	}
@@ -473,19 +482,27 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			if !login && selection.Subject == "" {
 				return nil, errors.New("Claude 账号状态已变化，请重试")
 			}
-			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login, input.programStatusID)
-			if login {
-				if selection.ID != "" {
-					a, err := s.accountForRoute(selection.ID)
-					if err != nil {
+			loginMethod := input.LoginMethod
+			if login && selection.ID != "" {
+				a, err := s.accountForRoute(selection.ID)
+				if err != nil {
+					return nil, err
+				}
+				if loginMethod == "" && a.isConsole() {
+					loginMethod = "console"
+				}
+				if a.BrowserProfile {
+					if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
 						return nil, err
 					}
-					if a.BrowserProfile {
-						if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
-							return nil, err
-						}
-					}
 				}
+			}
+			if login {
+				script = managedClaudeLoginScript(selection.GuestID, loginMethod)
+			} else {
+				script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, false, input.programStatusID)
+			}
+			if login {
 				if input.loginDraft == nil {
 					finished = func() {
 						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*claudeAccountProbeTimeout)
@@ -749,9 +766,17 @@ func claudeGuestReportCommand(id, subject string) string {
 	return command
 }
 
+func managedClaudeLoginScript(accountID, loginMethod string) string {
+	script := "cd \"$HOME\" && exec /usr/local/libexec/claude-account login " + shellescape.Quote(accountID)
+	if normalizeClaudeAuthMethod(loginMethod) == "console" {
+		script += " --console"
+	}
+	return script
+}
+
 func managedClaudeTerminalScript(workspace, command, accountID, subject string, login bool, terminalID string) string {
 	if login {
-		return "cd \"$HOME\" && exec /usr/local/libexec/claude-account login " + shellescape.Quote(accountID)
+		return managedClaudeLoginScript(accountID, "")
 	}
 	// The interactive shell still interprets the user's saved command and
 	// remains useful when Claude exits. The shim scopes subsequent invocations

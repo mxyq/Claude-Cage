@@ -1,5 +1,5 @@
 {
-"share.unmounted": "Le partage de base est démonté et la machine virtuelle continue de tourner. Enregistrez le travail, arrêtez l'environnement puis relancez-le pour remonter le partage ; les sessions en cours sont interrompues. Il ne redémarre pas tout seul cette fois.",
+  "share.unmounted": "Le partage de base est démonté et la machine virtuelle continue de tourner. Enregistrez le travail, arrêtez l'environnement puis relancez-le pour remonter le partage ; les sessions en cours sont interrompues. Il ne redémarre pas tout seul cette fois.",
   "browser.ssh.forward": "Échec de la connexion au navigateur : l’environnement est joint, mais le composant navigateur n’a pas accepté la redirection ; il est peut-être encore en cours de démarrage ou arrêté. Attendez la fin du démarrage de l’environnement, puis reconnectez le navigateur ; si l’échec persiste, redémarrez l’environnement.",
   "browser.ssh.host_key": "Échec de la connexion au navigateur : la clé d’hôte SSH de l’environnement n’a pas été validée. Relancez la vérification de l’environnement dans les paramètres ; si l’échec persiste, exportez un paquet de diagnostic.",
   "browser.ssh.auth": "Échec de la connexion au navigateur : l’environnement a refusé l’authentification SSH. Relancez la vérification de l’environnement dans les paramètres ou redémarrez-le ; si l’échec persiste, exportez un paquet de diagnostic.",
@@ -3735,5 +3735,10 @@
   "知道了": "Compris",
   "收起 {0} 的工具栏": "Réduire la barre d’outils de {0}",
   "展开 {0} 的工具栏": "Développer la barre d’outils de {0}",
-  "下载次数": "Téléchargements"
+  "下载次数": "Téléchargements",
+  "登录方式": "Méthode de connexion",
+  "Claude.ai 订阅": "Abonnement Claude.ai",
+  "Claude Console（API 计费）": "Claude Console (facturation API)",
+  "Console 按量计费（无订阅额度窗口）": "Facturation à l’usage Console (sans quota d’abonnement)",
+  "授权 Console Code": "Autoriser Console Code"
 }

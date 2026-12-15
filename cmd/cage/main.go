@@ -78,6 +78,7 @@ cage proxy-stop    Stop Cage's core and close external networking
 cage setup         Build the isolated base VM through the specified proxy
 cage up            Open or bring forward the Cage desktop window
 cage login         Sign in to your Claude account in Cage's browser for Claude Code
+                   --console signs in with Claude Console (API billing) as a separate account
                    --reset re-clones the VM before Claude sign-in; files and logins on its disk are lost
 cage access        Inspect legacy viewer credentials (diagnostics only)
 cage shell         Open a shell in the shared environment
@@ -164,11 +165,18 @@ func run() int {
 		return 2
 	}
 	var startArgs []string
-	if args[0] == "start" || args[0] == "login" || args[0] == "vm-start" {
+	if args[0] == "start" || args[0] == "vm-start" {
 		var err error
 		startArgs, err = cli.StartArgs(args[1:])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\nUsage: cage %s [--reset]\n", err, args[0])
+			return 2
+		}
+	} else if args[0] == "login" {
+		var err error
+		startArgs, err = loginCommandArgs(args[1:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\nUsage: cage login [--console] [--reset]\n", err)
 			return 2
 		}
 	}
@@ -860,6 +868,28 @@ var helpPassthrough = map[string]bool{
 // subcommandHelp answers `cage COMMAND --help` before the command opens or
 // creates a profile, so asking for help never runs it. It prints the
 // command's lines from the overview, or the overview when it has none.
+func loginCommandArgs(args []string) ([]string, error) {
+	var start []string
+	method := ""
+	for _, arg := range args {
+		switch arg {
+		case "--reset":
+			start = append(start, arg)
+		case "--console", "--claudeai":
+			if method != "" && method != arg {
+				return nil, errors.New("cannot combine --console and --claudeai")
+			}
+			method = arg
+		default:
+			if _, err := cli.StartArgs([]string{arg}); err != nil {
+				return nil, err
+			}
+			start = append(start, arg)
+		}
+	}
+	return start, nil
+}
+
 func subcommandHelp(args []string) (string, bool) {
 	if len(args) < 2 || args[1] != "--help" && args[1] != "-h" || helpPassthrough[args[0]] {
 		return "", false

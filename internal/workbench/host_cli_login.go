@@ -21,13 +21,54 @@ func (s *Server) requestCLIBrowser(focus hostCLIFocus) {
 	s.mu.Unlock()
 }
 
-func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
+func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn, rawLoginMethod string) error {
+	loginMethod, err := normalizeLoginMethod(rawLoginMethod)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _, _ = c.ReadMessage(); cancel() }()
-	selection, selectErr := s.cliDefaultAccount(ctx, "")
+	var selection claudeSelection
+	var selectErr error
 	var loginID string
-	if errors.Is(selectErr, errClaudeNeedsLogin) {
+	if loginMethod == "console" {
+		// Explicit `cage login --console` targets a Console account; an
+		// existing claude.ai subscription stays separate and must not satisfy
+		// or be overwritten by this Console login.
+		pin, pinErr := s.cliPinnedAccount()
+		if pinErr != nil {
+			return pinErr
+		}
+		list, listErr := s.cliAccountRoster()
+		if listErr != nil {
+			return listErr
+		}
+		if pin != "" {
+			if a := list.find(pin); a != nil && a.isConsole() {
+				if a.Source == "managed" {
+					loginID = a.ID
+				}
+				selection, selectErr = list.explicitCodeAccount(a.ID)
+			} else {
+				selectErr = errNoClaudeAllocation
+			}
+		} else {
+			selectErr = errNoClaudeAllocation
+			for _, a := range list.Accounts {
+				if a.isConsole() && a.Status == "ready" && !a.CodeUnlinked {
+					if a.Source == "managed" {
+						loginID = a.ID
+					}
+					selection, selectErr = list.explicitCodeAccount(a.ID)
+					break
+				}
+			}
+		}
+	} else {
+		selection, selectErr = s.cliDefaultAccount(ctx, "")
+	}
+	if errors.Is(selectErr, errClaudeNeedsLogin) && loginMethod != "console" {
 		id, err := s.cliPinnedAccount()
 		if err != nil {
 			return err
@@ -43,17 +84,21 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 		if a.Source == "managed" {
 			loginID = a.ID
 		}
-	} else if selectErr != nil && !errors.Is(selectErr, errNoClaudeAllocation) {
+		if a.isConsole() {
+			loginMethod = "console"
+		}
+	} else if selectErr != nil && !errors.Is(selectErr, errNoClaudeAllocation) && !errors.Is(selectErr, errClaudeNeedsLogin) {
 		return selectErr
 	}
 	if errors.Is(selectErr, errNoClaudeAllocation) {
 		// The desktop can have observed a valid default login without the
-		// user enrolling it in scheduling. Explicit login may claim it.
+		// user enrolling it in scheduling. Explicit login may claim it when
+		// its auth method matches the requested login mode.
 		reading, err := s.probeClaude(ctx, "default")
 		if err != nil {
 			return err
 		}
-		if reading.subject() != "" {
+		if reading.subject() != "" && (loginMethod == "" || normalizeClaudeAuthMethod(reading.AuthMethod) == loginMethod) {
 			selection, selectErr = s.verifiedCodeAccount(ctx, "default", "")
 			if selectErr != nil {
 				return selectErr
@@ -92,7 +137,11 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 			s.mu.Lock()
 			token := s.credentials.Token
 			s.mu.Unlock()
-			data := map[string]string{"url": "https://claude.ai"}
+			page := "https://claude.ai"
+			if normalizeClaudeAuthMethod(reading.AuthMethod) == "console" {
+				page = "https://platform.claude.com"
+			}
+			data := map[string]string{"url": page}
 			if !s.op.TryLock() {
 				return errTerminalBusy
 			}
@@ -103,7 +152,7 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 					return err
 				}
 				if a.BrowserProfile {
-					if err = s.openAccountBrowserPage(ctx, a, "https://claude.ai"); err != nil {
+					if err = s.openAccountBrowserPage(ctx, a, page); err != nil {
 						return err
 					}
 					s.requestCLIBrowser(hostCLIFocus{Desktop: a.DesktopInstanceID})
@@ -130,7 +179,7 @@ func (s *Server) hostCLILogin(ctx context.Context, c *hostCLIConn) error {
 			return c.event(hostCLIEvent{Type: "exit", Message: "Claude 账号已登录，可使用 Claude Code。"})
 		}
 	}
-	t, err := s.createTerminal(terminalRequest{Kind: "claude-login", ClaudeAccountID: loginID, BackgroundLogin: true, requestContext: ctx})
+	t, err := s.createTerminal(terminalRequest{Kind: "claude-login", ClaudeAccountID: loginID, LoginMethod: loginMethod, BackgroundLogin: true, requestContext: ctx})
 	if err != nil {
 		return err
 	}

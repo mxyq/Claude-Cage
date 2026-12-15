@@ -79,6 +79,20 @@ func TestStartUsageBeforeOpeningProfile(t *testing.T) {
 	}
 }
 
+func TestLoginCommandArgsAcceptsConsoleAndRejectsConflict(t *testing.T) {
+	start, err := loginCommandArgs([]string{"--console"})
+	if err != nil || len(start) != 0 {
+		t.Fatalf("login --console: start=%q err=%v", start, err)
+	}
+	start, err = loginCommandArgs([]string{"--console", "--reset"})
+	if err != nil || !slices.Equal(start, []string{"--reset"}) {
+		t.Fatalf("login --console --reset: start=%q err=%v", start, err)
+	}
+	if _, err = loginCommandArgs([]string{"--console", "--claudeai"}); err == nil {
+		t.Fatal("expected error combining --console and --claudeai")
+	}
+}
+
 func TestVMStartFailureStopsBeforeNextStage(t *testing.T) {
 	for _, phase := range []string{"boot", "services"} {
 		t.Run(phase, func(t *testing.T) {

@@ -132,7 +132,7 @@ func (s *Server) prepareMobileLaunch(record *mobileRecord) (claudeSelection, str
 			return selection, "", empty, err
 		}
 		account := list.find(selection.ID)
-		if account == nil || !account.Enabled || account.Status != "ready" || account.guestID() != selection.GuestID || claudeIdentityHash(account.Email, account.Organization) != selection.Subject {
+		if account == nil || !account.Enabled || account.Status != "ready" || account.guestID() != selection.GuestID || account.subject() != selection.Subject {
 			return selection, "", empty, errors.New("原会话的 Claude 账号已停用或发生变化")
 		}
 		if _, err = s.terminals.existingProfileLogin(selection, false); err != nil {

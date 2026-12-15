@@ -309,12 +309,12 @@ func matchDiscoveredAccount(list claudeAccountList, guestConfig string) (claudeS
 	for _, account := range list.Accounts {
 		if account.guestID() == "default" {
 			if strings.HasSuffix(config, "/.claude") {
-				return claudeSelection{ID: account.ID, GuestID: "default", Subject: claudeIdentityHash(account.Email, account.Organization)}, account.Label
+				return claudeSelection{ID: account.ID, GuestID: "default", Subject: account.subject()}, account.Label
 			}
 			continue
 		}
 		if strings.Contains(config, "/claude-accounts/"+account.guestID()+"/") {
-			return claudeSelection{ID: account.ID, GuestID: account.guestID(), Subject: claudeIdentityHash(account.Email, account.Organization)}, account.Label
+			return claudeSelection{ID: account.ID, GuestID: account.guestID(), Subject: account.subject()}, account.Label
 		}
 	}
 	return claudeSelection{GuestID: "default"}, ""

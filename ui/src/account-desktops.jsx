@@ -59,6 +59,7 @@ function DesktopAccountLabel({ account }) {
       {account.number > 0 && <AccountIconNumber number={account.number} y={10} />}
     </Monitor>
     <span className="account-desktop-label">{account.label}</span>
+    {account.auth_method === "console" && <span className="claude-profile-console">Console</span>}
   </>;
 }
 
@@ -95,7 +96,7 @@ function DesktopCreateForm({ catalog, accountID, onAccountChange, disabled, pend
         <InlineSelect inline aria-label={tr("Desktop 所属账号")} value={accountID} onValueChange={onAccountChange}>
           <option value="">{tr("在此实例中登录")}</option>
           {(catalog?.accounts || []).map((a) => (
-            <option key={a.id} value={a.id}>{title(a)}</option>
+            <option key={a.id} value={a.id}>{`${title(a)}${a.auth_method === "console" ? " · Console" : ""}`}</option>
           ))}
         </InlineSelect>
       </label>
@@ -1153,8 +1154,13 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               <button disabled={run || blocked} onClick={() => model.act(a, "browser-ip")}
                 title="IP.SB">{tr("查询出口 IP")}</button>
               <button disabled={run || blocked} onClick={() => model.act(a, "browser-claude")}>claude.ai</button>
-              {!a.account_bound && <button disabled={run || blocked || Boolean(enrollmentID)}
-                onClick={() => authorizeAccount(a.account_id, undefined, true).catch(error => onStatus(error.message))}>{tr("授权 Code")}</button>}
+              <button disabled={run || blocked} onClick={() => model.act(a, "browser-console")}>Console</button>
+              {!a.account_bound && <>
+                <button disabled={run || blocked || Boolean(enrollmentID)}
+                  onClick={() => authorizeAccount(a.account_id, undefined, true, a.auth_method === "console" ? "console" : "").catch(error => onStatus(error.message))}>{tr("授权 Code")}</button>
+                {a.auth_method !== "console" && <button disabled={run || blocked || Boolean(enrollmentID)}
+                  onClick={() => authorizeAccount(a.account_id, undefined, true, "console").catch(error => onStatus(error.message))}>{tr("授权 Console Code")}</button>}
+              </>}
               {a.browser_only && <button disabled={run || blocked || Boolean(enrollmentID)}
                 onClick={() => model.act(a, "start")}>{tr("打开 Desktop")}</button>}
               {enrollmentID && enrollmentAccountID === a.account_id && <button disabled={run} onClick={() => cancelLogin().catch(error => onStatus(error.message))}>{tr("取消授权")}</button>}

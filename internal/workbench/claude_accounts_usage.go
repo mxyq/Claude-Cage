@@ -46,10 +46,10 @@ func (s *Server) startClaudePanelUsage(list claudeAccountList) {
 	}
 	var targets []claudeUsageTarget
 	for _, a := range list.Accounts {
-		if a.CodeUnlinked || a.Status != "ready" || a.Email == "" || !claudeUsageDue(a.UsageCheckedAt) {
+		if a.CodeUnlinked || a.Status != "ready" || a.Email == "" || a.isConsole() || !claudeUsageDue(a.UsageCheckedAt) {
 			continue
 		}
-		subject := claudeIdentityHash(a.Email, a.Organization)
+		subject := a.subject()
 		if a.Source == "default" && (m.defaultError != nil || m.defaultReading.subject() != subject) {
 			continue
 		}
@@ -158,7 +158,7 @@ func (s *Server) refreshClaudeUsage(ctx context.Context, input claudeAccountInpu
 			return errors.New("尚未检测到此账号的有效订阅登录")
 		}
 	}
-	return s.checkClaudeUsage(ctx, claudeUsageTarget{a.ID, a.guestID(), claudeIdentityHash(a.Email, a.Organization)}, false)
+	return s.checkClaudeUsage(ctx, claudeUsageTarget{a.ID, a.guestID(), a.subject()}, false)
 }
 
 func (s *Server) checkClaudeUsage(parent context.Context, target claudeUsageTarget, automatic bool) error {

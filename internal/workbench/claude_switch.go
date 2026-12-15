@@ -50,7 +50,7 @@ func canSwitchClaudeRecord(record *mobileRecord) bool {
 func switchCandidates(list claudeAccountList, record *mobileRecord) []claudeSwitchOption {
 	options := []claudeSwitchOption{}
 	source := list.find(record.Account.ID)
-	if source == nil || source.HandoffGroup == "" || !validClaudeGuestID(record.Account.GuestID) || claudeIdentityHash(source.Email, source.Organization) != record.Account.Subject {
+	if source == nil || source.HandoffGroup == "" || !validClaudeGuestID(record.Account.GuestID) || source.subject() != record.Account.Subject {
 		return options
 	}
 	for _, a := range list.Accounts {
@@ -220,7 +220,7 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 			return errors.New("目标账号不可用，请将允许接续的账号设置为同一分组并检查额度")
 		}
 		a := list.find(input.Target)
-		selection := claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}
+		selection := claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: a.subject()}
 		// Check the official CLI identity before stopping any existing work.
 		status, probeErr := s.probeClaude(ctx, selection.GuestID)
 		if probeErr != nil || status.subject() != selection.Subject {
@@ -262,7 +262,7 @@ func (s *Server) switchClaudeAccount(ctx context.Context, id string, input claud
 		for _, option := range switchCandidates(list, record) {
 			eligible = eligible || option.ID == sw.Target.ID
 		}
-		if !eligible || target == nil || target.guestID() != sw.Target.GuestID || claudeIdentityHash(target.Email, target.Organization) != sw.Target.Subject {
+		if !eligible || target == nil || target.guestID() != sw.Target.GuestID || target.subject() != sw.Target.Subject {
 			return fail(errors.New("目标账号或接续分组已变化，请取消本次交接后重新选择"))
 		}
 		status, err := s.probeClaude(ctx, sw.Target.GuestID)

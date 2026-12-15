@@ -123,7 +123,7 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 			if list.find(id) != nil {
 				id = randomToken()[:24]
 			}
-			list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProfileID: guest})
+			list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProfileID: guest, AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
 			dest = &list.Accounts[len(list.Accounts)-1]
 		}
 		if dest.Email == "" || dest.CodeUnlinked || dest.Source == "default" {
@@ -159,7 +159,7 @@ func (list *claudeAccountList) observeDefault(reading claudeGuestSnapshot, now t
 	if subject := reading.subject(); subject != "" && !slices.Contains(list.DismissedDefaults, subject) {
 		a := list.bySubject(subject)
 		if a == nil {
-			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default"})
+			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default", AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
 		} else if a.CodeUnlinked && !a.BrowserProfile {
 			a.Source, a.ProfileID, a.CodeUnlinked = "default", "", false
 		}
@@ -176,7 +176,7 @@ func (list *claudeAccountList) observeDefault(reading claudeGuestSnapshot, now t
 }
 
 func (a claudeAccount) subject() string {
-	return (claudeGuestSnapshot{LoggedIn: true, Email: a.Email, Organization: a.Organization}).subject()
+	return (claudeGuestSnapshot{LoggedIn: true, Email: a.Email, Organization: a.Organization, AuthMethod: a.AuthMethod}).subject()
 }
 
 // signedInByDefault reports whether a verified reading of the environment's

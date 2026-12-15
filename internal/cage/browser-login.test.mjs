@@ -223,3 +223,26 @@ test("a signed-in Claude homepage can resume its own Code authorization in the s
   await browser.finish(id);
   await assert.rejects(browser.resumeAuthorization("tab-1", async () => "original"));
 });
+
+test("a signed-in Claude Console page can resume its own Console authorization in the same tab", async () => {
+  const navigations = [];
+  let targets = 0;
+  const browser = new LoginBrowser(async (method, params, session) => {
+    if (method === "Target.createBrowserContext") return { browserContextId: "context-" + targets };
+    if (method === "Target.createTarget") return { targetId: "tab-" + ++targets };
+    if (method === "Page.navigate") navigations.push([session, params.url]);
+    return {};
+  });
+  const id = "b".repeat(24);
+  const url = "https://platform.claude.com/oauth/authorize?state=console-fixture";
+  assert.equal(isClaudeSignIn(url), true);
+  await browser.open(id, url, async () => "console-session");
+  for (const landing of ["https://platform.claude.com/dashboard", "https://console.anthropic.com/workbench", "https://platform.anthropic.com/"]) {
+    const tab = browser.tab({ targetId: "tab-1", url: landing, title: "private" });
+    assert.equal(tab.resumeAuthorization, true, landing);
+    assert.equal(JSON.stringify(tab).includes("console-fixture"), false);
+  }
+  await browser.resumeAuthorization("tab-1", async () => "console-session");
+  assert.deepEqual(navigations, [["console-session", url], ["console-session", url]]);
+  await browser.finish(id);
+});

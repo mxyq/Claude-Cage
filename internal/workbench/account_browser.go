@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	accountBrowserOpener     = "/usr/local/lib/desktop-auth-browser.py"
-	accountBrowserIPPage     = "https://api.ip.sb/ip"
-	accountBrowserClaudePage = "https://claude.ai/login"
+	accountBrowserOpener      = "/usr/local/lib/desktop-auth-browser.py"
+	accountBrowserIPPage      = "https://api.ip.sb/ip"
+	accountBrowserClaudePage  = "https://claude.ai/login"
+	accountBrowserConsolePage = "https://platform.claude.com/login"
 )
 
 var errAccountBrowserIdentity = errors.New("登录身份与账号浏览器不匹配，请使用对应账号重新授权。")

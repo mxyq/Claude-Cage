@@ -191,7 +191,7 @@ func (s *Server) updateClaudeDesktop() error {
 		active = append(active, id)
 		var captured *claudeGuestSnapshot
 		if login := window.Identity; login != nil {
-			captured = &claudeGuestSnapshot{LoggedIn: login.LoggedIn, Email: login.Email, Organization: login.Organization}
+			captured = &claudeGuestSnapshot{LoggedIn: login.LoggedIn, Email: login.Email, Organization: login.Organization, AuthMethod: login.AuthMethod}
 		}
 		pending[id] = captured
 	}

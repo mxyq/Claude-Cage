@@ -180,18 +180,22 @@ func (s *Server) cliAccountCommand(ctx context.Context, c *hostCLIConn, in hostC
 	}
 	table := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	if len(list.Accounts) > 0 {
-		fmt.Fprintln(table, "#\tID\tNAME\tEMAIL\tSTATUS")
+		fmt.Fprintln(table, "#\tID\tNAME\tTYPE\tEMAIL\tSTATUS")
 	}
 	for _, a := range list.Accounts {
 		state := a.Status
 		if a.CodeUnlinked {
 			state = "需授权"
 		}
+		kind := "claude.ai"
+		if a.isConsole() {
+			kind = "console"
+		}
 		mark := ""
 		if a.ID == pin {
 			mark = " [CLI]"
 		}
-		fmt.Fprintf(table, "#%d\t%s\t%s\t%s\t%s%s\n", a.Number, a.ID, a.Name, a.Email, state, mark)
+		fmt.Fprintf(table, "#%d\t%s\t%s\t%s\t%s\t%s%s\n", a.Number, a.ID, a.Name, kind, a.Email, state, mark)
 	}
 	table.Flush()
 	if _, err = (hostCLIOutput{c, 'o'}).Write([]byte(b.String())); err != nil {

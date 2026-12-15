@@ -10,7 +10,20 @@ from uuid import UUID
 
 color = re.compile(r"\x1b\[[0-9;]*m")
 event = re.compile(r'^\[MAIN_LOG\] [\d-]+ [\d:]+ \[debug\] \[DATAPROVIDER\] (Setting|Resetting) "current-account"')
-property_line = re.compile(r"""^  (isLoggedOut|accountUuid|organizationUuid|emailAddress): (true|false|'[^'\\\n]*'|"[^"\\\n]*"),?$""")
+property_line = re.compile(
+    r"""^  (isLoggedOut|accountUuid|organizationUuid|emailAddress|authMethod|loginMethod|billingType|accountType|organizationType|isConsoleAccount|isApiAccount|isApi|useApi|isConsole): (true|false|'[^'\\\n]*'|"[^"\\\n]*"),?$"""
+)
+
+
+def detect_auth_method(fields):
+    for flag in ("isConsoleAccount", "isApiAccount", "isApi", "useApi", "isConsole"):
+        if fields.get(flag) == "true":
+            return "console"
+    for key in ("authMethod", "loginMethod", "billingType", "accountType", "organizationType"):
+        value = (fields.get(key) or "").strip().lower()
+        if value in ("console", "api", "api_key", "oauth_token", "anthropic_console", "claude_console", "console_api", "api_billing"):
+            return "console"
+    return "claude.ai"
 
 
 def collect(stream, publish):
@@ -40,12 +53,17 @@ def collect(stream, publish):
             if fields.get("isLoggedOut") == "true":
                 result = {"logged_in": False}
             elif fields.get("isLoggedOut") == "false" and fields.get("emailAddress"):
+                auth_method = detect_auth_method(fields)
                 try:
                     account = str(UUID(fields.get("accountUuid", "")))
                     org = str(UUID(fields.get("organizationUuid", "")))
                     result = {"logged_in": True, "email": fields["emailAddress"], "organization": org, "account_uuid": account}
+                    if auth_method == "console":
+                        result["auth_method"] = "console"
                 except ValueError:
-                    pass
+                    org_raw = (fields.get("organizationUuid") or "").strip()
+                    if auth_method == "console" and org_raw:
+                        result = {"logged_in": True, "email": fields["emailAddress"], "organization": org_raw, "auth_method": "console"}
             publish(result)
             fields = None
         elif not line.startswith("  "):
@@ -67,10 +85,11 @@ def main():
             temporary.write_text(json.dumps(public))
             temporary.replace(path)
             previous = value
-            if history and value and value["logged_in"]:
+            if history and value and value["logged_in"] and value.get("account_uuid"):
                 config, subject = history
-                identity = value["email"].strip().lower() + "\n" + value["organization"]
-                if hashlib.sha256(identity.encode()).hexdigest() == subject:
+                auth_method = value.get("auth_method") or "claude.ai"
+                raw_identity = value["email"].strip().lower() + "\n" + value["organization"] + ("\nconsole" if auth_method == "console" else "")
+                if hashlib.sha256(raw_identity.encode()).hexdigest() == subject:
                     try:
                         recover = runpy.run_path(str(Path(__file__).with_name("desktop-history.py")))["recover"]
                         recover(Path.home(), Path(config), value["account_uuid"], value["organization"])
