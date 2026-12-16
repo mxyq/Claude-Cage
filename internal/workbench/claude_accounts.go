@@ -193,6 +193,15 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 			return list, errors.New("Claude 账号文件含无效的认证方式，请从备份恢复")
 		}
 		a.AuthMethod = normalizeClaudeAuthMethod(a.AuthMethod)
+		if isSyntheticConsoleEmail(a.Email) {
+			a.AuthMethod = "console"
+			if a.Label == "" || isSyntheticConsoleEmail(a.Label) {
+				a.Label = consoleDesktopLabel(a.Organization)
+			}
+			if strings.EqualFold(a.Name, "cowork-3p") {
+				a.Name = ""
+			}
+		}
 		if a.ProxyNodeID != "" && !validClaudeID(a.ProxyNodeID) || !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
@@ -346,8 +355,32 @@ func (r claudeGuestSnapshot) email() string {
 	return email
 }
 
+const syntheticDesktopConsoleEmail = "cowork-3p@localhost"
+
+func isSyntheticConsoleEmail(email string) bool {
+	return strings.EqualFold(strings.TrimSpace(email), syntheticDesktopConsoleEmail)
+}
+
+func consoleDesktopLabel(organization string) string {
+	org := strings.TrimSpace(organization)
+	if len(org) > 8 {
+		org = org[:8]
+	}
+	if org != "" {
+		return "Claude Console (" + org + ")"
+	}
+	return "Claude Console"
+}
+
 func normalizeClaudeAuthMethod(method string) string {
 	if strings.EqualFold(strings.TrimSpace(method), "console") {
+		return "console"
+	}
+	return ""
+}
+
+func (r claudeGuestSnapshot) effectiveAuthMethod() string {
+	if normalizeClaudeAuthMethod(r.AuthMethod) == "console" || isSyntheticConsoleEmail(r.Email) {
 		return "console"
 	}
 	return ""
@@ -388,7 +421,7 @@ func diagShortID(id string) string {
 
 func (r claudeGuestSnapshot) subject() string {
 	if email := r.email(); email != "" {
-		return claudeAccountIdentityHash(email, r.Organization, r.AuthMethod)
+		return claudeAccountIdentityHash(email, r.Organization, r.effectiveAuthMethod())
 	}
 	return ""
 }
@@ -411,7 +444,7 @@ func (list claudeAccountList) observe(id string, observed claudeGuestSnapshot, n
 		return nil
 	}
 	organization := strings.TrimSpace(observed.Organization)
-	authMethod := normalizeClaudeAuthMethod(observed.AuthMethod)
+	authMethod := observed.effectiveAuthMethod()
 	if a.Email != "" && (!strings.EqualFold(a.Email, email) || a.Organization != organization || normalizeClaudeAuthMethod(a.AuthMethod) != authMethod) {
 		a.Status = "changed"
 		return nil

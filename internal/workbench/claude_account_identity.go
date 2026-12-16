@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -79,6 +80,32 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 		return empty, errors.New("尚未确认 Claude 账号身份")
 	}
 	dest := list.bySubject(subject)
+	if dest == nil && reading.effectiveAuthMethod() == "console" && !isSyntheticConsoleEmail(reading.email()) {
+		if org := strings.TrimSpace(reading.Organization); org != "" {
+			var match *claudeAccount
+			for i := range list.Accounts {
+				a := &list.Accounts[i]
+				if a.isConsole() && isSyntheticConsoleEmail(a.Email) && a.CodeUnlinked && a.Organization == org {
+					if match != nil {
+						match = nil
+						break
+					}
+					match = a
+				}
+			}
+			if match != nil {
+				oldLabel := match.Label
+				match.Email = reading.email()
+				if oldLabel == "" || isSyntheticConsoleEmail(oldLabel) || oldLabel == consoleDesktopLabel(match.Organization) {
+					match.Label = reading.email()
+				}
+				if strings.EqualFold(match.Name, "cowork-3p") || strings.EqualFold(match.Name, "console") {
+					match.Name = ""
+				}
+				dest = match
+			}
+		}
+	}
 	if dest != nil && dest.BrowserProfile && dest.CodeUnlinked && guest != dest.guestID() {
 		return empty, errors.New("请在此账号浏览器中授权 Code，以保留独立登录资料")
 	}
@@ -126,7 +153,7 @@ func (s *Server) archiveCodeReading(ctx context.Context, list *claudeAccountList
 			if list.find(id) != nil {
 				id = randomToken()[:24]
 			}
-			list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProfileID: guest, AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
+			list.Accounts = append(list.Accounts, claudeAccount{ID: id, Source: "managed", Label: reading.email(), ProfileID: guest, AuthMethod: reading.effectiveAuthMethod()})
 			dest = &list.Accounts[len(list.Accounts)-1]
 		}
 		if dest.Email == "" || dest.CodeUnlinked || dest.Source == "default" {
@@ -166,7 +193,7 @@ func (list *claudeAccountList) observeDefault(reading claudeGuestSnapshot, now t
 	if subject := reading.subject(); subject != "" && !slices.Contains(list.DismissedDefaults, subject) {
 		a := list.bySubject(subject)
 		if a == nil {
-			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default", AuthMethod: normalizeClaudeAuthMethod(reading.AuthMethod)})
+			list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Label: reading.email(), Source: "default", AuthMethod: reading.effectiveAuthMethod()})
 		} else if a.CodeUnlinked && !a.BrowserProfile {
 			a.Source, a.ProfileID, a.CodeUnlinked = "default", "", false
 		}

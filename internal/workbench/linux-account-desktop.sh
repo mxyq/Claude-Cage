@@ -18,7 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 home = Path.home()
-profiles = [home / path for path in (".config/Claude", ".cache/Claude", ".local/share/Claude")]
+profiles = [home / path for path in (".config/Claude", ".cache/Claude", ".local/share/Claude", ".config/Claude-3p", ".cache/Claude-3p", ".local/share/Claude-3p")]
 present = [path for path in profiles if os.path.lexists(path)]
 if present:
     if any(source.parent.resolve() != source.parent for source in present):
@@ -57,7 +57,7 @@ if [[ $id == default && $scope == delete ]]; then
   if [[ -e /run/systemd/system/desktop-session.service.d/40-account.conf || -e /run/systemd/system/desktop-session.service.d/account-scope ]]; then
     sudo rm -f -- /run/systemd/system/desktop-session.service.d/40-account.conf /run/systemd/system/desktop-session.service.d/account-scope 2>/dev/null || :
   fi
-  for target in "$HOME/.config/Claude" "$HOME/.cache/Claude" "$HOME/.local/share/Claude" "$HOME/.local/share/keyrings"; do
+  for target in "$HOME/.config/Claude" "$HOME/.cache/Claude" "$HOME/.local/share/Claude" "$HOME/.config/Claude-3p" "$HOME/.cache/Claude-3p" "$HOME/.local/share/Claude-3p" "$HOME/.local/share/keyrings"; do
     if [[ -e $target || -L $target ]]; then
       chmod -R u+rwX -- "$target" 2>/dev/null || :
       rm -rf -- "$target"

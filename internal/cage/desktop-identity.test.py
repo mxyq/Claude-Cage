@@ -66,6 +66,31 @@ class DesktopIdentityTests(unittest.TestCase):
                     }],
                 )
 
+    def test_console_3p_synthetic_desktop_payload_emits_console_auth_method(self):
+        events = self.parse(
+            '[MAIN_LOG] 2026-12-16 19:02:19 [debug] [DATAPROVIDER] Setting "current-account" to: {\n'
+            "  isLoggedOut: false,\n"
+            f"  organizationUuid: '{ORG}',\n"
+            "  organizationIsProOrMax: true,\n"
+            "  paidAccountTier: 'claude_pro',\n"
+            f"  accountUuid: '{ACCOUNT}',\n"
+            "  displayName: '',\n"
+            "  fullName: '',\n"
+            f"  accountTaggedId: 'cowork_3p_{ACCOUNT}',\n"
+            "  emailAddress: 'cowork-3p@localhost'\n"
+            "}\n"
+        )
+        self.assertEqual(
+            events,
+            [{
+                "logged_in": True,
+                "email": "cowork-3p@localhost",
+                "organization": ORG,
+                "account_uuid": ACCOUNT,
+                "auth_method": "console",
+            }],
+        )
+
     def test_console_login_without_account_uuid_still_publishes_console_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             account_json = Path(tmp) / "account.json"

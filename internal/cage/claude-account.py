@@ -305,16 +305,25 @@ def recover_login(binary, target, source_id, expected, *, archive=False):
     if not expected or subject(authenticated) != expected:
         return {"logged_in": False}
     credential = config_directory(source) / ".credentials.json"
-    paths = [target, config_directory(target), credential]
+    is_console_auth = canonical_auth_method(authenticated.get("auth_method")) == "console"
+    metadata = (Path.home() if source.name == DEFAULT else config_directory(source)) / ".claude.json"
+    paths = [target, config_directory(target)]
     if source_id != DEFAULT:
         paths += [source, config_directory(source)]
     elif config_directory(source).is_symlink() or os.name != "nt" and config_directory(source).stat().st_uid != os.getuid():
         raise ValueError("unexpected default login directory")
+    has_credential = credential.is_file() and not credential.is_symlink()
+    if os.path.lexists(credential):
+        paths.append(credential)
     for path in paths:
         info = path.lstat()
         if path.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT or (os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
             raise ValueError("unexpected login file permissions")
-    if not credential.is_file():
+    if metadata.is_symlink():
+        raise ValueError("unexpected login metadata")
+    meta = json_file(metadata)
+    has_primary_key = isinstance(meta.get("primaryApiKey"), str) and bool(meta["primaryApiKey"])
+    if not has_credential and not (is_console_auth and has_primary_key):
         raise ValueError("file-backed login required")
     if archive:
         # The controller allocated this fresh directory and publishes its ID
@@ -323,62 +332,78 @@ def recover_login(binary, target, source_id, expected, *, archive=False):
             source_directory = cli_environment(source).get("CLAUDE_CONFIG_DIR")
             if source_directory and Path(source_directory).resolve() != config_directory(source).resolve():
                 raise ValueError("default subscription uses a different directory")
-        metadata = (Path.home() if source.name == DEFAULT else config_directory(source)) / ".claude.json"
-        if metadata.is_symlink():
-            raise ValueError("unexpected login metadata")
-        meta = json_file(metadata)
         account = meta.get("oauthAccount")
         seeded = {}
         if isinstance(account, dict):
             seeded["oauthAccount"] = account
-        if isinstance(meta.get("primaryApiKey"), str) and meta["primaryApiKey"]:
+        if has_primary_key:
             seeded["primaryApiKey"] = meta["primaryApiKey"]
         if seeded:
             with (config_directory(target) / ".claude.json").open("x", encoding="utf-8") as output:
                 json.dump(seeded, output)
-        with credential.open("rb") as stream, destination.open("xb") as output:
-            shutil.copyfileobj(stream, output)
+        if has_credential:
+            with credential.open("rb") as stream, destination.open("xb") as output:
+                shutil.copyfileobj(stream, output)
         recovered = identity(binary, env, Path.home())
         matched = subject(recovered) == expected
         _diag(
             "archive_login",
             target8=_diag_short(target.name),
             source8=_diag_short(source.name),
+            has_credential=has_credential,
             has_oauth_meta=bool(isinstance(account, dict)),
             has_primary_key=bool(seeded.get("primaryApiKey")),
             resolved_mode="console" if canonical_auth_method(recovered.get("auth_method")) == "console" else "subscription",
             matched=matched,
         )
         return recovered if matched else {"logged_in": False}
-    # Publish opaque bytes only inside the guest. The hard link is atomic and
-    # refuses to overwrite a credential created by a concurrent original login.
-    with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
-        with credential.open("rb") as stream:
-            shutil.copyfileobj(stream, temporary)
-        temporary.flush()
-        os.fsync(temporary.fileno())
-        try:
-            os.link(temporary.name, destination)
-        except FileExistsError as exists:
-            if stale is None:
-                raise
-            # Take whatever is there now out of the way in one step, then
-            # publish with the same link that never overwrites a login.
-            aside = temporary.name + ".expired"
-            os.rename(destination, aside)
-            if Path(aside).read_bytes() == stale:
-                try:
-                    os.link(temporary.name, destination)
-                finally:
+    if has_credential:
+        # Publish opaque bytes only inside the guest. The hard link is atomic and
+        # refuses to overwrite a credential created by a concurrent original login.
+        with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
+            with credential.open("rb") as stream:
+                shutil.copyfileobj(stream, temporary)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            try:
+                os.link(temporary.name, destination)
+            except FileExistsError as exists:
+                if stale is None:
+                    raise
+                # Take whatever is there now out of the way in one step, then
+                # publish with the same link that never overwrites a login.
+                aside = temporary.name + ".expired"
+                os.rename(destination, aside)
+                if Path(aside).read_bytes() == stale:
+                    try:
+                        os.link(temporary.name, destination)
+                    finally:
+                        os.unlink(aside)
+                else:
+                    # A login finished after the signed-out reading: put it back.
+                    try:
+                        os.link(aside, destination)
+                    except FileExistsError:
+                        pass
                     os.unlink(aside)
-            else:
-                # A login finished after the signed-out reading: put it back.
-                try:
-                    os.link(aside, destination)
-                except FileExistsError:
-                    pass
-                os.unlink(aside)
-                raise exists
+                    raise exists
+    if is_console_auth and has_primary_key:
+        target_meta_path = config_directory(target) / ".claude.json"
+        if target_meta_path.is_symlink():
+            raise ValueError("unexpected target login metadata")
+        target_meta = json_file(target_meta_path)
+        if not isinstance(target_meta, dict):
+            target_meta = {}
+        target_meta["primaryApiKey"] = meta["primaryApiKey"]
+        if isinstance(meta.get("oauthAccount"), dict):
+            target_meta["oauthAccount"] = meta["oauthAccount"]
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target_meta_path.parent, delete=False) as temporary:
+            tmp_name = temporary.name
+            json.dump(target_meta, temporary)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.chmod(tmp_name, PRIVATE_FILE)
+        os.replace(tmp_name, target_meta_path)
     # The CLI can refresh or replace this path independently of the controller.
     # Retain published credentials on failure: checking file identity before an
     # unlink cannot prevent deleting a concurrent login's replacement.

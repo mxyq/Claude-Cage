@@ -283,9 +283,10 @@ function ProfileNotices({ notices }) {
 }
 
 const accountNumber = number => "#" + String(number).padStart(2, "0");
+const isSyntheticConsoleEmail = (email) => String(email || "").trim().toLowerCase() === "cowork-3p@localhost";
 
 function accountCaption(profile) {
-  const label = profile.label || profile.email;
+  const label = profile.label || (isSyntheticConsoleEmail(profile.email) ? "" : profile.email) || profile.email;
   return profile.number ? `${accountNumber(profile.number)} ${label}` : label;
 }
 
@@ -320,10 +321,11 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
   const [label, setLabel] = useState("");
   const [group, setGroup] = useState(profile.handoff_group || "");
   useEffect(() => { setGroup(profile.handoff_group || ""); }, [profile.handoff_group]);
-  const displayName = profile.label || profile.email;
+  const visibleEmail = isSyntheticConsoleEmail(profile.email) ? "" : profile.email;
+  const displayName = profile.label || visibleEmail || profile.email;
   const fromTerminal = profile.source === "default";
   const isDraft = !fromTerminal && !profile.email && ["pending", "signed_out", "duplicate"].includes(profile.status);
-  const savedLabel = label.trim() || profile.email;
+  const savedLabel = label.trim() || visibleEmail || profile.label || profile.email;
   const usage = useUsageCheck(profile, usageEnvironment, perform, change);
   const canOpenBrowser = desktopNetwork && !fromTerminal && profile.desktop_instance_id !== "default" && !profile.desktop_dedicated_network;
   const codeStatusTitle = profile.code_unlinked ? tr("Code 待授权") : "Code · " + (statusLabels[profile.status] ? tr(statusLabels[profile.status]) : tr("状态未知"));
@@ -381,7 +383,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
           e.preventDefault();
           perform(async () => { await change({ action: "update", id: profile.id, label: savedLabel }); setRenaming(false); });
         }}>
-          <input autoFocus aria-label={tr("账号备注")} maxLength={64} placeholder={profile.email || tr("账号名称")} value={label} onChange={(e) => setLabel(e.target.value)} />
+          <input autoFocus aria-label={tr("账号备注")} maxLength={64} placeholder={visibleEmail || tr("账号名称")} value={label} onChange={(e) => setLabel(e.target.value)} />
           <button disabled={busy || !savedLabel} aria-label={tr("保存备注")}><Check size={15} /></button>
           <button type="button" disabled={busy} onClick={() => setRenaming(false)}>{tr("取消")}</button>
         </form> : <div className="claude-profile-name">
@@ -391,13 +393,13 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
           {active > 0 && <span className="claude-profile-active-chip" title={active + " " + tr("个终端仍在运行")}>{active} {tr("运行中")}</span>}
           <button type="button" className="icon-button claude-profile-edit" disabled={busy} aria-label={tr("修改 {0} 的备注", (displayName))}
             title={tr("账号备注")}
-            onClick={() => { setLabel(profile.label === profile.email ? "" : profile.label || ""); setRenaming(true); }}><Pencil size={13} /></button>
+            onClick={() => { setLabel(profile.label === visibleEmail ? "" : profile.label || ""); setRenaming(true); }}><Pencil size={13} /></button>
         </div>}
         <div className="claude-profile-meta">
           <span className="claude-status-pill" data-ready={!profile.code_unlinked && profile.status === "ready"} title={codeStatusTitle}>{profile.code_unlinked ? codeStatusTitle : "Code"}</span>
           <span className="claude-status-pill" data-ready={profile.desktop_status === "ready"} title={desktopStatusTitle}>Desktop</span>
-          {profile.email && (profile.email !== displayName || profile.organization) && <span className="claude-profile-email" title={[profile.email, profile.organization].filter(Boolean).join(" · ")}>
-            {[profile.email !== displayName && profile.email, profile.organization].filter(Boolean).join(" · ")}
+          {(visibleEmail || profile.organization) && (visibleEmail !== displayName || profile.organization) && <span className="claude-profile-email" title={[visibleEmail, profile.organization].filter(Boolean).join(" · ")}>
+            {[visibleEmail && visibleEmail !== displayName && visibleEmail, profile.organization].filter(Boolean).join(" · ")}
           </span>}
         </div>
       </div>
@@ -434,7 +436,7 @@ function ProfileCard({ proxySources, desktopNetwork, profile, index, total, reor
           {!!profile.number && <div><dt>{tr("Cage 编号")}</dt><dd><bdi>{accountNumber(profile.number)}</bdi></dd></div>}
           <div><dt>{tr("Cage ID")}</dt><dd><code dir="ltr">{profile.id}</code></dd></div>
           <div><dt>{tr("登录方式")}</dt><dd>{profile.auth_method === "console" ? tr("Claude Console（API 计费）") : tr("Claude.ai 订阅")}</dd></div>
-          <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{profile.email}</bdi> : "—"}</dd></div>
+          <div><dt>{tr("Claude 邮箱")}</dt><dd>{visibleEmail ? <bdi>{visibleEmail}</bdi> : "—"}</dd></div>
         </dl>
         <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />
         {desktopNetwork && <label className="claude-config-field"><span>{tr("账号出口")}</span>

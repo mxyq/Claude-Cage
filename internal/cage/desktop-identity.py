@@ -12,10 +12,12 @@ from uuid import UUID
 color = re.compile(r"\x1b\[[0-9;]*m")
 event = re.compile(r'^\[MAIN_LOG\] [\d-]+ [\d:]+ \[debug\] \[DATAPROVIDER\] (Setting|Resetting) "current-account"')
 property_line = re.compile(
-    r"""^  (isLoggedOut|accountUuid|organizationUuid|emailAddress|authMethod|loginMethod|billingType|accountType|organizationType|isConsoleAccount|isApiAccount|isApi|useApi|isConsole): (true|false|'[^'\\\n]*'|"[^"\\\n]*"),?$"""
+    r"""^  (isLoggedOut|accountUuid|organizationUuid|emailAddress|accountTaggedId|authMethod|loginMethod|billingType|accountType|organizationType|isConsoleAccount|isApiAccount|isApi|useApi|isConsole): (true|false|'[^'\\\n]*'|"[^"\\\n]*"),?$"""
 )
 any_property_key = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_]*):\s")
 DIAG_LOG_MAX_BYTES = 128 << 10
+SYNTHETIC_CONSOLE_EMAIL = "cowork-3p@localhost"
+SYNTHETIC_CONSOLE_TAG_PREFIX = "cowork_3p_"
 CLASSIFICATION_KEYS = ("authMethod", "loginMethod", "billingType", "accountType", "organizationType")
 FLAG_KEYS = ("isConsoleAccount", "isApiAccount", "isApi", "useApi", "isConsole")
 
@@ -55,7 +57,15 @@ def _emit_diag(log_path, stderr_enabled, message):
             pass
 
 
+def is_synthetic_3p_console(fields):
+    email = (fields.get("emailAddress") or "").strip().lower()
+    tagged = (fields.get("accountTaggedId") or "").strip().lower()
+    return email == SYNTHETIC_CONSOLE_EMAIL or tagged.startswith(SYNTHETIC_CONSOLE_TAG_PREFIX)
+
+
 def detect_auth_method(fields):
+    if is_synthetic_3p_console(fields):
+        return "console"
     for flag in FLAG_KEYS:
         if fields.get(flag) == "true":
             return "console"
@@ -137,6 +147,7 @@ def collect(stream, publish, diag=None):
                         f"has_email={bool(fields.get('emailAddress'))}",
                         f"has_account_uuid={bool(fields.get('accountUuid'))}",
                         f"has_org={bool(fields.get('organizationUuid'))}",
+                        f"is_3p_synthetic={is_synthetic_3p_console(fields)}",
                         f"subj8={subj8}",
                         f"keys={','.join(seen_keys or []) or 'none'}",
                         *([f"extra_keys={','.join(extra_keys[:20])}"] if extra_keys else []),

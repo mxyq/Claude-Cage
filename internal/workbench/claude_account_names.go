@@ -37,6 +37,9 @@ func (list *claudeAccountList) prepareCLIAccounts() error {
 	list.assignSuggestedNames(claimed, func(a claudeAccount) string {
 		// Email in the registry comes from an authenticated client observation.
 		email := (claudeGuestSnapshot{Email: a.Email, LoggedIn: true}).email()
+		if isSyntheticConsoleEmail(email) {
+			return "console"
+		}
 		local, _, _ := strings.Cut(email, "@")
 		if a.isConsole() && local != "" {
 			return local + "-console"

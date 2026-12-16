@@ -281,3 +281,134 @@ func TestConsoleDiagnosticMessagesSurviveRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopSynthetic3PConsoleRecognitionAndCodeLinking(t *testing.T) {
+	const org = "2f7450d9-70e7-4637-9b97-b539b2c4f610"
+	const realEmail = "alice@example.com"
+
+	// 1. Desktop 3p Console login (even if older guest omitted auth_method) creates a Console account
+	//    and stays separate from a claude.ai subscription account in the same organization.
+	s := testServer(t)
+	list := claudeAccountList{
+		Accounts: []claudeAccount{
+			{ID: "111111111111111111111111", Source: "managed", Label: realEmail, Email: realEmail, Organization: org, Status: "ready", Enabled: true},
+		},
+		Scheduling: (claudeScheduling{}).defaults(),
+	}
+	changed, dest, _ := list.bindDesktop("default", claudeGuestSnapshot{
+		LoggedIn:     true,
+		Email:        "cowork-3p@localhost",
+		Organization: org,
+	})
+	if !changed || dest != "default" || len(list.Accounts) != 2 {
+		t.Fatalf("expected separate console account for cowork-3p@localhost, got changed=%v dest=%q accounts=%+v", changed, dest, list.Accounts)
+	}
+	consoleAcc := list.Accounts[1]
+	if !consoleAcc.isConsole() || consoleAcc.Label != "Claude Console (2f7450d9)" || consoleAcc.DesktopInstanceID != "default" {
+		t.Fatalf("unexpected desktop console account: %+v", consoleAcc)
+	}
+	if err := list.prepareCLIAccounts(); err != nil {
+		t.Fatal(err)
+	}
+	if list.Accounts[1].Name != "console" {
+		t.Fatalf("expected suggested CLI name 'console' for synthetic desktop console account, got %q", list.Accounts[1].Name)
+	}
+
+	// 2. Authorizing Claude Code with Console in the same organization upgrades the synthetic
+	//    Desktop Console account in-place (preserving Desktop binding, never touching subscription).
+	guestCodeID := "333333333333333333333333"
+	sel, err := s.archiveCodeReading(context.Background(), &list, guestCodeID, claudeGuestSnapshot{
+		LoggedIn:     true,
+		Email:        realEmail,
+		Organization: org,
+		AuthMethod:   "console",
+	})
+	if err != nil {
+		t.Fatalf("archiveCodeReading failed: %v", err)
+	}
+	if sel.ID != consoleAcc.ID || len(list.Accounts) != 2 {
+		t.Fatalf("expected console code login to upgrade desktop console account %s, got sel=%+v accounts=%+v", consoleAcc.ID, sel, list.Accounts)
+	}
+	upgraded := list.find(consoleAcc.ID)
+	if upgraded.Email != realEmail || upgraded.Label != realEmail || upgraded.CodeUnlinked || upgraded.Status != "ready" || upgraded.DesktopInstanceID != "default" || upgraded.DesktopStatus != "ready" || !upgraded.isConsole() {
+		t.Fatalf("unexpected upgraded console account: %+v", upgraded)
+	}
+	if upgraded.Name != "alice-console" {
+		t.Fatalf("expected upgraded CLI name 'alice-console', got %q", upgraded.Name)
+	}
+
+	// 3. Subsequent Desktop 3p observation continues matching the upgraded real-email Console account
+	//    without creating duplicates or triggering identity_conflict.
+	changed, dest, restart := list.bindDesktop("default", claudeGuestSnapshot{
+		LoggedIn:     true,
+		Email:        "cowork-3p@localhost",
+		Organization: org,
+		AuthMethod:   "console",
+	})
+	if changed || dest != "default" || restart || len(list.Accounts) != 2 {
+		t.Fatalf("expected steady desktop binding after upgrade, got changed=%v dest=%q restart=%v count=%d", changed, dest, restart, len(list.Accounts))
+	}
+}
+
+func TestDesktopSynthetic3PBindsToExistingTerminalConsoleAccount(t *testing.T) {
+	const org = "2f7450d9-70e7-4637-9b97-b539b2c4f610"
+	const realEmail = "alice@example.com"
+	subID := "111111111111111111111111"
+	consoleID := "222222222222222222222222"
+
+	list := claudeAccountList{
+		Accounts: []claudeAccount{
+			{ID: subID, Source: "managed", Label: realEmail, Email: realEmail, Organization: org, Status: "ready", Enabled: true},
+			{ID: consoleID, Source: "managed", Label: realEmail, Email: realEmail, Organization: org, AuthMethod: "console", Status: "ready", Enabled: true},
+		},
+		Scheduling: (claudeScheduling{}).defaults(),
+	}
+	changed, dest, _ := list.bindDesktop("default", claudeGuestSnapshot{
+		LoggedIn:     true,
+		Email:        "cowork-3p@localhost",
+		Organization: org,
+		AuthMethod:   "console",
+	})
+	if !changed || dest != "default" || len(list.Accounts) != 2 {
+		t.Fatalf("expected desktop 3p console to bind existing console account, got changed=%v dest=%q accounts=%+v", changed, dest, list.Accounts)
+	}
+	if list.find(subID).DesktopInstanceID != "" {
+		t.Fatalf("subscription account must not be bound to console desktop: %+v", list.find(subID))
+	}
+	if c := list.find(consoleID); c.DesktopInstanceID != "default" || c.DesktopStatus != "ready" || c.Email != realEmail {
+		t.Fatalf("console account did not receive desktop binding cleanly: %+v", c)
+	}
+}
+
+func TestLoadClaudeAccountsAutoRepairsLegacySynthetic3PEntry(t *testing.T) {
+	s := testServer(t)
+	raw := claudeAccountList{
+		Accounts: []claudeAccount{
+			{
+				ID:                "8a01dfa9c199d5feb5104bb2",
+				Number:            1,
+				Name:              "cowork-3p",
+				Label:             "cowork-3p@localhost",
+				Source:            "managed",
+				Status:            "signed_out",
+				CodeUnlinked:      true,
+				DesktopInstanceID: "default",
+				DesktopStatus:     "ready",
+				Email:             "cowork-3p@localhost",
+				Organization:      "2f7450d9-70e7-4637-9b97-b539b2c4f610",
+			},
+		},
+		Scheduling: (claudeScheduling{}).defaults(),
+	}
+	if err := writePrivate(s.profile+"/claude-accounts.json", raw); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := s.loadClaudeAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := reloaded.Accounts[0]
+	if !a.isConsole() || a.Label != "Claude Console (2f7450d9)" || a.Name != "console" {
+		t.Fatalf("expected legacy cowork-3p entry to be repaired on load, got %+v", a)
+	}
+}

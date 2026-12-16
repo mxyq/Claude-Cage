@@ -423,6 +423,40 @@ func (list *claudeAccountList) migrateDesktopInstances(observed map[string]deskt
 	return changed
 }
 
+func (a claudeAccount) matchesDesktopObservation(observation claudeGuestSnapshot) bool {
+	if subject := observation.subject(); subject != "" && a.subject() == subject {
+		return true
+	}
+	if a.isConsole() && observation.effectiveAuthMethod() == "console" && isSyntheticConsoleEmail(observation.email()) {
+		org := strings.TrimSpace(observation.Organization)
+		return org != "" && a.Organization == org
+	}
+	return false
+}
+
+func (list *claudeAccountList) findAccountForDesktopObservation(observation claudeGuestSnapshot) *claudeAccount {
+	if a := list.bySubject(observation.subject()); a != nil {
+		return a
+	}
+	if observation.effectiveAuthMethod() == "console" && isSyntheticConsoleEmail(observation.email()) {
+		org := strings.TrimSpace(observation.Organization)
+		if org != "" {
+			var match *claudeAccount
+			for i := range list.Accounts {
+				a := &list.Accounts[i]
+				if a.isConsole() && a.Organization == org {
+					if match != nil {
+						return nil
+					}
+					match = a
+				}
+			}
+			return match
+		}
+	}
+	return nil
+}
+
 // Reconcile only a native client's completed identity observation. A missing
 // observation, failed callback, navigation or unavailable guest proves nothing.
 func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSnapshot) (changed bool, destination string, restart bool) {
@@ -442,7 +476,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		return false, id, false
 	}
 	if id == "default" && list.RestoredDefault != nil {
-		target := list.accountForDesktopLogin(list.bySubject(subject), observation)
+		target := list.accountForDesktopLogin(list.findAccountForDesktopObservation(observation), observation)
 		if list.RestoredDefault.AccountID == target.ID {
 			return false, id, false
 		}
@@ -451,17 +485,25 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 		list.RestoredDefault.AccountID = target.ID
 		return true, id, true
 	}
-	if owner != nil && owner.subject() == subject {
+	if owner != nil && owner.matchesDesktopObservation(observation) {
+		updated := false
 		if owner.DesktopStatus != "ready" {
 			owner.DesktopStatus = "ready"
-			return true, id, false
+			updated = true
 		}
-		return false, id, false
+		if owner.isConsole() && isSyntheticConsoleEmail(owner.Email) && (owner.Label == "" || isSyntheticConsoleEmail(owner.Label)) {
+			owner.Label = consoleDesktopLabel(owner.Organization)
+			updated = true
+		}
+		return updated, id, false
 	}
 	if owner != nil && owner.BrowserProfile {
-		if owner.Email == "" && list.bySubject(subject) == nil {
+		if owner.Email == "" && list.findAccountForDesktopObservation(observation) == nil {
 			owner.Email, owner.Organization = observation.email(), strings.TrimSpace(observation.Organization)
-			owner.AuthMethod = normalizeClaudeAuthMethod(observation.AuthMethod)
+			owner.AuthMethod = observation.effectiveAuthMethod()
+			if owner.Label == "" && isSyntheticConsoleEmail(owner.Email) {
+				owner.Label = consoleDesktopLabel(owner.Organization)
+			}
 			owner.DesktopStatus, owner.CodeUnlinked = "ready", true
 			list.undismissDefault(subject)
 			return true, id, false
@@ -484,7 +526,7 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 	if list.PendingDesktop == id {
 		list.PendingDesktop = ""
 	}
-	existing := list.bySubject(subject)
+	existing := list.findAccountForDesktopObservation(observation)
 	existingCodeProfile := id == "default" && existing != nil && validClaudeID(existing.guestID())
 	target := list.accountForDesktopLogin(existing, observation)
 	dest := target.DesktopInstanceID
@@ -510,7 +552,14 @@ func (list *claudeAccountList) bindDesktop(id string, observation claudeGuestSna
 
 func (list *claudeAccountList) accountForDesktopLogin(target *claudeAccount, observation claudeGuestSnapshot) *claudeAccount {
 	if target == nil {
-		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: observation.email(), Email: observation.email(), Organization: observation.Organization, AuthMethod: normalizeClaudeAuthMethod(observation.AuthMethod)})
+		email := observation.email()
+		org := strings.TrimSpace(observation.Organization)
+		authMethod := observation.effectiveAuthMethod()
+		label := email
+		if isSyntheticConsoleEmail(email) {
+			label = consoleDesktopLabel(org)
+		}
+		list.Accounts = append(list.Accounts, claudeAccount{ID: randomToken()[:24], Source: "managed", Status: "signed_out", CodeUnlinked: true, Label: label, Email: email, Organization: org, AuthMethod: authMethod})
 		target = &list.Accounts[len(list.Accounts)-1]
 	}
 	list.undismissDefault(observation.subject())
@@ -593,7 +642,7 @@ func (s *Server) reconcileDesktops(ctx context.Context, observed map[string]desk
 		}
 		diagnostics.Log(level, "claude-desktop", fmt.Sprintf(
 			"desktop bind instance=%s logged_in=%t observed_mode=%s subj8=%s dest=%s owner_num=%d owner8=%s owner_mode=%s desktop_status=%s restart=%t total_accounts=%d err=%v",
-			diagShortID(id), v.Identity.LoggedIn, diagAuthMode(v.Identity.AuthMethod), diagShortID(v.Identity.subject()), diagShortID(dest),
+			diagShortID(id), v.Identity.LoggedIn, diagAuthMode(v.Identity.effectiveAuthMethod()), diagShortID(v.Identity.subject()), diagShortID(dest),
 			target.Number, diagShortID(target.ID), diagAuthMode(target.AuthMethod), target.DesktopStatus, restart, totalAccounts, err,
 		))
 		if err != nil {
